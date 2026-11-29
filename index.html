@@ -47,7 +47,7 @@
       <div class="stats">
         <div class="stat"><span class="label">Today</span><span class="value" id="todayTotal">0:00</span></div>
         <div class="stat"><span class="label">This week</span><span class="value" id="weekTotal">0:00</span></div>
-        <div class="stat"><span class="label">Overtime</span><span class="value" id="weekOT">0:00</span></div>
+        <div class="stat"><span class="label">PTO earned</span><span class="value" id="weekPTO">0:00</span></div>
       </div>
       <div class="progress-wrap">
         <div class="progress"><div class="bar" id="weekBar"></div></div>
@@ -78,8 +78,8 @@
 
       <div class="stats">
         <div class="stat"><span class="label">Total</span><span class="value" id="sheetTotal">0:00</span></div>
-        <div class="stat"><span class="label">Regular</span><span class="value" id="sheetReg">0:00</span></div>
         <div class="stat"><span class="label">Overtime</span><span class="value" id="sheetOT">0:00</span></div>
+        <div class="stat"><span class="label">PTO earned</span><span class="value" id="sheetPTO">0:00</span></div>
       </div>
       <div class="stat-line" id="sheetPay"></div>
       <div class="stat-line" id="sheetBen"></div>
@@ -122,8 +122,8 @@
         <div class="stat"><span class="label">Avg / day</span><span class="value" id="repAvg">0:00</span></div>
       </div>
       <div class="stats">
-        <div class="stat"><span class="label">Regular</span><span class="value" id="repReg">0:00</span></div>
         <div class="stat"><span class="label">Overtime</span><span class="value" id="repOT">0:00</span></div>
+        <div class="stat"><span class="label">PTO earned</span><span class="value" id="repPTO">0:00</span></div>
         <div class="stat"><span class="label">Gross pay</span><span class="value" id="repPay">—</span></div>
       </div>
 
@@ -171,9 +171,9 @@
         </div>
         <div class="grid2">
           <label>Overtime after (hrs / week) <input name="otWeekly" type="number" min="0" step="0.25"></label>
-          <label>Overtime multiplier <input name="otMult" type="number" min="1" step="0.05"></label>
+          <label>PTO per overtime hour <input name="ptoRate" type="number" min="0" step="0.05"></label>
         </div>
-        <p class="hint">Set overtime hours to 0 to turn overtime off.</p>
+        <p class="hint">Overtime is paid at your regular rate and also earns PTO. With 40 and 0.5: work 50 h → paid for 50 h + 5 h PTO. Set overtime hours to 0 to turn it off.</p>
 
         <h2>Benefits deal</h2>
         <div class="grid2">

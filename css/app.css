@@ -86,13 +86,14 @@ main { max-width: 720px; margin: 0 auto; padding: 0 16px 16px; }
 .status.out { color: var(--muted); }
 .shift-timer { font-size: 28px; font-variant-numeric: tabular-nums; min-height: 1.4em; margin: 4px 0 16px; }
 .punch {
-  width: 150px; height: 150px; border-radius: 50%; border: none; cursor: pointer;
-  background: var(--accent); color: var(--accent-ink); font-size: 21px; font-weight: 700;
-  box-shadow: none; transition: transform .08s ease, filter .15s;
+  width: 150px; height: 150px; border-radius: 50%; cursor: pointer;
+  background: transparent; color: var(--accent-text); font-size: 21px; font-weight: 700;
+  border: 3px solid var(--accent); box-shadow: none; transition: transform .08s ease, background .15s;
 }
-.punch:hover { filter: brightness(1.04); }
+.punch:hover { background: var(--accent-soft); }
 .punch:active { transform: scale(.97); }
-.punch.out { background: var(--out); color: #fff; }
+.punch.out { border-color: var(--out); color: var(--out); }
+.punch.out:hover { background: var(--out-soft); }
 .btn.wide { display: block; width: 200px; margin: 16px auto 0; }
 .note-field { display: block; text-align: left; margin-top: 16px; }
 .note-field label { font-size: 13px; color: var(--muted); }

@@ -8,7 +8,7 @@
   const KEY = 'timeclock.v1';
   const DEFAULT_SETTINGS = {
     name: '', employer: '', position: '',
-    rate: 0, currency: '$', otWeekly: 40, otMult: 1.5,
+    rate: 0, currency: '$', otWeekly: 40, ptoRate: 0.5,
     weekStart: 0, rounding: 0, hoursFmt: 'hm', clock24: false,
     benefitsOn: true, benefitsHours: 40, benefitsCost: 0, benefitsPer: 'month',
   };
@@ -134,8 +134,10 @@
     });
     const reg = total - ot;
     const rate = Number(S().rate) || 0;
-    const pay = rate > 0 ? (reg / HOUR) * rate + (ot / HOUR) * rate * (Number(S().otMult) || 1) : null;
-    return { from, to, rows, total, ot, reg, brk, pay, days: days.size };
+    // Overtime is paid at the normal rate (no premium) and also banks PTO.
+    const pay = rate > 0 ? (total / HOUR) * rate : null;
+    const pto = ot * (Number(S().ptoRate) || 0);
+    return { from, to, rows, total, ot, reg, brk, pay, pto, days: days.size };
   }
 
   /**
@@ -171,6 +173,11 @@
       full: past.filter((r) => r.pct >= 1).length,
       counted: past.length,
     };
+  }
+  function otRuleText() {
+    const s = S();
+    if (!(Number(s.otWeekly) > 0)) return 'None';
+    return `After ${s.otWeekly} h/wk: regular pay + ${s.ptoRate} h PTO per OT hour`;
   }
   const pctStr = (x) => `${Math.round(x * 100)}%`;
   function benefitRuleText() {
@@ -247,7 +254,7 @@
     const week = summarize(wk0, addDays(wk0, 7), now);
     $('todayTotal').textContent = fmtH(today.total);
     $('weekTotal').textContent = fmtH(week.total);
-    $('weekOT').textContent = fmtH(week.ot);
+    $('weekPTO').textContent = fmtH(week.pto);
 
     const thr = Number(S().otWeekly) * HOUR;
     const bar = $('weekBar');
@@ -255,7 +262,7 @@
       bar.style.width = Math.min(100, (week.total / thr) * 100) + '%';
       bar.classList.toggle('over', week.total > thr);
       $('weekBarLabel').textContent = week.total >= thr
-        ? `${fmtH(week.total - thr)} overtime this week`
+        ? `${fmtH(week.total - thr)} overtime this week → ${fmtH(week.pto)} PTO`
         : `${fmtH(thr - week.total)} until overtime (${S().otWeekly} h)`;
     } else {
       bar.style.width = '0';
@@ -443,8 +450,8 @@
     $('weekTitle').textContent = `${fmtDate(from, { month: 'short', day: 'numeric' })} – ${fmtDate(addDays(to, -1), { month: 'short', day: 'numeric', year: 'numeric' })}`;
     $('weekToday').hidden = sheetWeek === startOfWeek(now);
     $('sheetTotal').textContent = fmtH(sum.total);
-    $('sheetReg').textContent = fmtH(sum.reg);
     $('sheetOT').textContent = fmtH(sum.ot);
+    $('sheetPTO').textContent = fmtH(sum.pto);
     const ben = benefitWeeks(from, to, now);
     if (ben) {
       const b = ben.rows[0];
@@ -710,18 +717,18 @@
     $('repTotal').textContent = fmtH(sum.total);
     $('repDays').textContent = sum.days;
     $('repAvg').textContent = fmtH(sum.days ? sum.total / sum.days : 0);
-    $('repReg').textContent = fmtH(sum.reg);
     $('repOT').textContent = fmtH(sum.ot);
+    $('repPTO').textContent = fmtH(sum.pto);
     $('repPay').textContent = sum.pay != null ? fmtMoney(sum.pay) : '—';
 
     const { mode, out } = buckets(from, to, now);
     const showPay = sum.pay != null;
-    const head = `<thead><tr><th>${mode === 'day' ? 'Day' : mode === 'week' ? 'Week' : 'Month'}</th>${mode !== 'day' ? '<th>Days</th>' : '<th>Shifts</th>'}<th>Hours</th><th>OT</th>${showPay ? '<th>Pay</th>' : ''}</tr></thead>`;
+    const head = `<thead><tr><th>${mode === 'day' ? 'Day' : mode === 'week' ? 'Week' : 'Month'}</th>${mode !== 'day' ? '<th>Days</th>' : '<th>Shifts</th>'}<th>Hours</th><th>OT</th><th>PTO</th>${showPay ? '<th>Pay</th>' : ''}</tr></thead>`;
     const rows = out.filter((b) => mode === 'day' || b.sum.rows.length || repType !== 'custom').map((b) =>
-      `<tr><td>${esc(b.label)}</td><td>${mode === 'day' ? b.sum.rows.length || '' : b.sum.days || ''}</td><td>${b.sum.total ? fmtH(b.sum.total) : '—'}</td><td>${b.sum.ot ? fmtH(b.sum.ot) : ''}</td>${showPay ? `<td>${b.sum.pay ? fmtMoney(b.sum.pay) : ''}</td>` : ''}</tr>`).join('');
-    const foot = `<tfoot><tr><td>Total</td><td>${mode === 'day' ? sum.rows.length : sum.days}</td><td>${fmtH(sum.total)}</td><td>${fmtH(sum.ot)}</td>${showPay ? `<td>${fmtMoney(sum.pay)}</td>` : ''}</tr></tfoot>`;
+      `<tr><td>${esc(b.label)}</td><td>${mode === 'day' ? b.sum.rows.length || '' : b.sum.days || ''}</td><td>${b.sum.total ? fmtH(b.sum.total) : '—'}</td><td>${b.sum.ot ? fmtH(b.sum.ot) : ''}</td><td>${b.sum.pto ? fmtH(b.sum.pto) : ''}</td>${showPay ? `<td>${b.sum.pay ? fmtMoney(b.sum.pay) : ''}</td>` : ''}</tr>`).join('');
+    const foot = `<tfoot><tr><td>Total</td><td>${mode === 'day' ? sum.rows.length : sum.days}</td><td>${fmtH(sum.total)}</td><td>${fmtH(sum.ot)}</td><td>${fmtH(sum.pto)}</td>${showPay ? `<td>${fmtMoney(sum.pay)}</td>` : ''}</tr></tfoot>`;
     renderBenefitsCard(from, to, now);
-    $('repTable').innerHTML = head + '<tbody>' + (rows || `<tr><td class="none" colspan="5">No entries</td></tr>`) + '</tbody>' + foot;
+    $('repTable').innerHTML = head + '<tbody>' + (rows || `<tr><td class="none" colspan="6">No entries</td></tr>`) + '</tbody>' + foot;
   }
 
   function renderBenefitsCard(from, to, now) {
@@ -893,12 +900,13 @@
     const summaryBody = [
       ['Total hours', `${fmtHM(sum.total)}  (${fmtDec(sum.total)} h)`, 'Days worked', String(sum.days)],
       ['Regular hours', `${fmtHM(sum.reg)}  (${fmtDec(sum.reg)} h)`, 'Shifts', String(sum.rows.length)],
-      ['Overtime hours', `${fmtHM(sum.ot)}  (${fmtDec(sum.ot)} h)`, 'Avg per day worked', sum.days ? fmtHM(sum.total / sum.days) : '0:00'],
-      ['Unpaid breaks', `${fmtHM(sum.brk)}  (${fmtDec(sum.brk)} h)`, showPay ? 'Gross pay' : 'Overtime rule', showPay ? fmtMoney(sum.pay) : (Number(s.otWeekly) > 0 ? `After ${s.otWeekly} h/week` : 'None')],
+      ['Overtime hours', `${fmtHM(sum.ot)}  (${fmtDec(sum.ot)} h)`, 'PTO earned', `${fmtHM(sum.pto)}  (${fmtDec(sum.pto)} h)`],
+      ['Paid hours', `${fmtHM(sum.total)}  (${fmtDec(sum.total)} h)`, 'Avg per day worked', sum.days ? fmtHM(sum.total / sum.days) : '0:00'],
+      ['Unpaid breaks', `${fmtHM(sum.brk)}  (${fmtDec(sum.brk)} h)`, showPay ? 'Gross pay' : 'Overtime rule', showPay ? fmtMoney(sum.pay) : otRuleText()],
     ];
     const ben = benefitWeeks(from, to, now);
     if (ben) summaryBody.push(['Benefits covered', ben.counted ? `${pctStr(ben.avg)} avg (${ben.full} of ${ben.counted} wk full)` : '—', ben.hasCost ? 'Employer / you' : 'Full coverage at', ben.hasCost ? `${fmtMoney(ben.employer)} / ${fmtMoney(ben.you)}` : `${s.benefitsHours} h/week`]);
-    if (showPay) summaryBody.push(['Hourly rate', fmtMoney(Number(s.rate)), 'Overtime rate', `${fmtMoney(Number(s.rate) * Number(s.otMult))} (x${s.otMult}, after ${s.otWeekly} h/wk)`]);
+    if (showPay) summaryBody.push(['Hourly rate', fmtMoney(Number(s.rate)), 'Overtime rule', otRuleText()]);
     doc.autoTable({
       startY: y, margin: { left: M, right: M }, theme: 'plain', body: summaryBody,
       styles: { fontSize: 10, cellPadding: { top: 4, bottom: 4, left: 6, right: 6 } },
@@ -916,14 +924,14 @@
 
     // Breakdown
     const { mode, out } = buckets(from, to, now);
-    const bHead = [mode === 'day' ? 'Day' : mode === 'week' ? 'Week' : 'Month', mode === 'day' ? 'Shifts' : 'Days', 'Hours', 'Decimal', 'Regular', 'Overtime'];
+    const bHead = [mode === 'day' ? 'Day' : mode === 'week' ? 'Week' : 'Month', mode === 'day' ? 'Shifts' : 'Days', 'Hours', 'Decimal', 'Regular', 'Overtime', 'PTO earned'];
     if (showPay) bHead.push('Gross pay');
     const bBody = out.map((b) => {
-      const r = [b.label, String(mode === 'day' ? b.sum.rows.length : b.sum.days), fmtHM(b.sum.total), fmtDec(b.sum.total), fmtHM(b.sum.reg), fmtHM(b.sum.ot)];
+      const r = [b.label, String(mode === 'day' ? b.sum.rows.length : b.sum.days), fmtHM(b.sum.total), fmtDec(b.sum.total), fmtHM(b.sum.reg), fmtHM(b.sum.ot), fmtHM(b.sum.pto)];
       if (showPay) r.push(b.sum.pay ? fmtMoney(b.sum.pay) : '');
       return r;
     });
-    const bFoot = ['Total', String(mode === 'day' ? sum.rows.length : sum.days), fmtHM(sum.total), fmtDec(sum.total), fmtHM(sum.reg), fmtHM(sum.ot)];
+    const bFoot = ['Total', String(mode === 'day' ? sum.rows.length : sum.days), fmtHM(sum.total), fmtDec(sum.total), fmtHM(sum.reg), fmtHM(sum.ot), fmtHM(sum.pto)];
     if (showPay) bFoot.push(fmtMoney(sum.pay));
     sectionTitle(mode === 'day' ? 'Daily totals' : mode === 'week' ? 'Weekly totals' : 'Monthly totals');
     doc.autoTable({
@@ -1087,12 +1095,12 @@
   function exportCsv(from, to) {
     const sum = summarize(from, to, Date.now());
     const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
-    const lines = [['Date', 'Day', 'Clock In', 'Clock Out', 'Break (min)', 'Hours (h:mm)', 'Hours (decimal)', 'Overtime (decimal)', 'Note'].map(q).join(',')];
+    const lines = [['Date', 'Day', 'Clock In', 'Clock Out', 'Break (min)', 'Hours (h:mm)', 'Hours (decimal)', 'Overtime (decimal)', 'PTO earned (decimal)', 'Note'].map(q).join(',')];
     for (const { e, dur, ot, brk } of sum.rows) {
       lines.push([dayKey(e.start), fmtDow(e.start), toLocalInput(e.start).replace('T', ' '), e.end == null ? '' : toLocalInput(e.end).replace('T', ' '),
-        Math.round(brk / MIN), fmtHM(dur), fmtDec(dur), fmtDec(ot), e.note || ''].map(q).join(','));
+        Math.round(brk / MIN), fmtHM(dur), fmtDec(dur), fmtDec(ot), fmtDec(ot * (Number(S().ptoRate) || 0)), e.note || ''].map(q).join(','));
     }
-    lines.push(['Total', '', '', '', Math.round(sum.brk / MIN), fmtHM(sum.total), fmtDec(sum.total), fmtDec(sum.ot), ''].map(q).join(','));
+    lines.push(['Total', '', '', '', Math.round(sum.brk / MIN), fmtHM(sum.total), fmtDec(sum.total), fmtDec(sum.ot), fmtDec(sum.pto), ''].map(q).join(','));
     saveFile(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }), `Timesheet_${fileStamp(from, to)}.csv`, 'text/csv');
   }
 
@@ -1146,7 +1154,6 @@
     const def = DEFAULT_SETTINGS[el.name];
     if (typeof def === 'number') { v = Number(v); if (!Number.isFinite(v) || v < 0) v = def; }
     if (typeof def === 'boolean') v = v === 'true';
-    if (el.name === 'otMult' && v < 1) v = 1;
     state.settings[el.name] = v;
     if (el.name === 'weekStart') sheetWeek = startOfWeek(sheetWeek + 3 * DAY);
     save();
