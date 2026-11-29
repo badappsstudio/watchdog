@@ -4,5 +4,5 @@
  * Leave it empty to hide Google Drive sync.
  */
 window.WATCHDOG_CONFIG = {
-  googleClientId: '',
+  googleClientId: '666543461966-lh6api3q5pad0c1ga3pbghl6u5qou8k1.apps.googleusercontent.com',
 };

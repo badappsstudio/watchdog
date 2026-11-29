@@ -3,7 +3,7 @@
  */
 (() => {
   'use strict';
-  const APP_VERSION = '2.0.1';
+  const APP_VERSION = '2.0.2';
   const APP_UPDATED = 'Nov 29, 2026';
 
   // ---------- Storage ----------
