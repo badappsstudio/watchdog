@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Time Clock</title>
+  <title>Watch Dog</title>
   <meta name="description" content="A private, offline time clock. Clock in, clock out, see weekly totals and export PDF timesheets.">
-  <meta name="theme-color" content="#0f766e">
+  <meta name="theme-color" content="#2b2d30">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Time Clock">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Watch Dog">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -17,7 +17,7 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>Time Clock</h1>
+    <h1>Watch Dog</h1>
     <button id="installBtn" class="btn small ghost" hidden>Install app</button>
   </header>
 
@@ -35,12 +35,13 @@
           <label for="shiftNote">Notes for this shift</label>
           <div class="with-mic">
             <textarea id="shiftNote" rows="2" maxlength="1000" placeholder="Job, location, what you worked on…"></textarea>
-            <button type="button" class="mic" data-for="shiftNote" data-mode="append" aria-label="Dictate note">🎤</button>
+            <button type="button" class="mic" data-for="shiftNote" data-mode="append" aria-label="Dictate note"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
           </div>
         </div>
-        <button id="clockPhotoBtn" class="btn wide">📷 Add photo to today</button>
-        <button id="voiceCmdBtn" class="btn wide voice-cmd" hidden>🎤 Voice command</button>
-        <p class="hint" id="voiceHint" hidden>Say “clock in”, “clock out at 4:30”, “start break”, “end break”, “note …”, or a whole entry like “yesterday 7 to 3:30 with a 30 minute lunch”.</p>
+        <div class="tool-row">
+          <button id="clockPhotoBtn" class="icon-btn" aria-label="Add photo to today" title="Add photo to today"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+          <button id="voiceCmdBtn" class="icon-btn" aria-label="Voice command" title="Voice command" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        </div>
       </div>
 
       <div class="stats">
@@ -85,10 +86,10 @@
 
       <div id="sheetDays"></div>
 
-      <div class="row-actions">
+      <div class="row-actions sheet-actions">
         <button class="btn" id="addEntryBtn">+ Add entry</button>
         <button class="btn primary" id="sheetPdfBtn">PDF for this week</button>
-        <button class="btn" id="sheetShareBtn">📤 Share this week</button>
+        <button class="btn" id="sheetShareBtn">Share this week</button>
       </div>
     </section>
 
@@ -150,7 +151,7 @@
         <div class="row-actions">
           <button class="btn primary" id="repPdfBtn">Download PDF</button>
           <button class="btn" id="repCsvBtn">Download CSV</button>
-          <button class="btn" id="repShareBtn">📤 Share PDF</button>
+          <button class="btn" id="repShareBtn">Share PDF</button>
         </div>
       </div>
     </section>
@@ -235,10 +236,10 @@
   </main>
 
   <nav class="tabbar">
-    <button data-view="clock" class="on"><span class="ti">⏱</span>Clock</button>
-    <button data-view="sheet"><span class="ti">🗓</span>Timesheet</button>
-    <button data-view="reports"><span class="ti">📄</span>Reports</button>
-    <button data-view="settings"><span class="ti">⚙</span>Settings</button>
+    <button data-view="clock" class="on"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Clock</button>
+    <button data-view="sheet"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Timesheet</button>
+    <button data-view="reports"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>Reports</button>
+    <button data-view="settings"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
   </nav>
 
   <!-- Edit dialog -->
@@ -249,32 +250,32 @@
         <label for="f-quick">Say or type it all at once</label>
         <div class="with-mic">
           <input id="f-quick" name="quick" type="text" autocomplete="off" placeholder="yesterday 7 to 3:30, 30 min lunch, note tile job">
-          <button type="button" class="mic" data-for="f-quick" aria-label="Dictate entry">🎤</button>
+          <button type="button" class="mic" data-for="f-quick" aria-label="Dictate entry"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
         </div>
       </div>
       <div class="grid2">
         <div class="fld">
           <label for="f-date">Date</label>
-          <div class="with-mic"><input id="f-date" name="date" type="text" autocomplete="off" placeholder="today, mon, 11/20…"><button type="button" class="mic" data-for="f-date" aria-label="Dictate date">🎤</button></div>
+          <div class="with-mic"><input id="f-date" name="date" type="text" autocomplete="off" placeholder="today, mon, 11/20…"><button type="button" class="mic" data-for="f-date" aria-label="Dictate date"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
         </div>
         <div class="fld">
           <label for="f-break">Unpaid break</label>
-          <div class="with-mic"><input id="f-break" name="breakMin" type="text" autocomplete="off" placeholder="30, 1:00, half hour…"><button type="button" class="mic" data-for="f-break" aria-label="Dictate break">🎤</button></div>
+          <div class="with-mic"><input id="f-break" name="breakMin" type="text" autocomplete="off" placeholder="30, 1:00, half hour…"><button type="button" class="mic" data-for="f-break" aria-label="Dictate break"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
         </div>
       </div>
       <div class="grid2">
         <div class="fld">
           <label for="f-in">Clock in</label>
-          <div class="with-mic"><input id="f-in" name="start" type="text" autocomplete="off" placeholder="7, 730, 7:30a…"><button type="button" class="mic" data-for="f-in" aria-label="Dictate clock-in time">🎤</button></div>
+          <div class="with-mic"><input id="f-in" name="start" type="text" autocomplete="off" placeholder="7, 730, 7:30a…"><button type="button" class="mic" data-for="f-in" aria-label="Dictate clock-in time"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
         </div>
         <div class="fld">
           <label for="f-out">Clock out</label>
-          <div class="with-mic"><input id="f-out" name="end" type="text" autocomplete="off" placeholder="blank = still on"><button type="button" class="mic" data-for="f-out" aria-label="Dictate clock-out time">🎤</button></div>
+          <div class="with-mic"><input id="f-out" name="end" type="text" autocomplete="off" placeholder="blank = still on"><button type="button" class="mic" data-for="f-out" aria-label="Dictate clock-out time"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
         </div>
       </div>
       <div class="fld">
         <label for="f-note">Notes</label>
-        <div class="with-mic"><textarea id="f-note" name="note" rows="3" maxlength="1000" placeholder="Job, location, what you worked on…"></textarea><button type="button" class="mic" data-for="f-note" data-mode="append" aria-label="Dictate note">🎤</button></div>
+        <div class="with-mic"><textarea id="f-note" name="note" rows="3" maxlength="1000" placeholder="Job, location, what you worked on…"></textarea><button type="button" class="mic" data-for="f-note" data-mode="append" aria-label="Dictate note"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
       </div>
       <p class="preview" id="editPreview"></p>
       <p class="hint" id="kbdHint" hidden>Tip: tap the microphone on your keyboard to dictate into any box.</p>
@@ -295,7 +296,7 @@
       <img id="photoBig" alt="">
       <div class="fld">
         <label for="photoCaption">Caption</label>
-        <div class="with-mic"><input id="photoCaption" type="text" maxlength="300" placeholder="What's in this photo?"><button type="button" class="mic" data-for="photoCaption" aria-label="Dictate caption">🎤</button></div>
+        <div class="with-mic"><input id="photoCaption" type="text" maxlength="300" placeholder="What's in this photo?"><button type="button" class="mic" data-for="photoCaption" aria-label="Dictate caption"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
       </div>
       <div class="row-actions">
         <button type="button" class="btn danger" id="photoDelete">Delete photo</button>

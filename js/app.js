@@ -460,7 +460,7 @@
       const rows = sum.rows.filter((r) => r.e.start >= d0 && r.e.start < d1);
       const dayTotal = rows.reduce((a, r) => a + r.dur, 0);
       const cls = ['day', dayKey(d0) === todayKey ? 'today' : '', rows.length ? '' : 'empty-day'].join(' ');
-      html += `<div class="${cls}"><div class="day-head"><span>${esc(fmtDowLong(d0))}<span class="dt">${esc(fmtDate(d0, { month: 'short', day: 'numeric' }))}</span></span><span>${rows.length ? fmtH(dayTotal) : '—'}<button class="add-day photo-day" data-photo-day="${dayKey(d0)}" aria-label="Add photo to this day">📷</button><button class="add-day" data-day="${d0}" aria-label="Add entry for this day">＋</button></span></div>`;
+      html += `<div class="${cls}"><div class="day-head"><span>${esc(fmtDowLong(d0))}<span class="dt">${esc(fmtDate(d0, { month: 'short', day: 'numeric' }))}</span></span><span>${rows.length ? fmtH(dayTotal) : ''}<button class="add-day photo-day" data-photo-day="${dayKey(d0)}" aria-label="Add photo to this day"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg></button><button class="add-day" data-day="${d0}" aria-label="Add entry for this day"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></span></div>`;
       for (const r of rows) {
         const e = r.e;
         const meta = [];
@@ -861,11 +861,12 @@
     const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'letter' });
     const W = doc.internal.pageSize.getWidth();
     const M = 40;
-    const accent = [15, 118, 110];
+    const accent = [43, 45, 48];      // charcoal
+    const amber = [242, 169, 0];
     const showPay = sum.pay != null;
 
     // Header
-    doc.setFillColor(...accent);
+    doc.setFillColor(...amber);
     doc.rect(0, 0, W, 6, 'F');
     doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(20);
     doc.text('Timesheet', M, 44);
@@ -927,7 +928,7 @@
     sectionTitle(mode === 'day' ? 'Daily totals' : mode === 'week' ? 'Weekly totals' : 'Monthly totals');
     doc.autoTable({
       startY: y, margin: { left: M, right: M }, head: [bHead], body: bBody, foot: [bFoot],
-      headStyles: headStyle, footStyles: { fillColor: [235, 245, 244], textColor: 20, fontStyle: 'bold' },
+      headStyles: headStyle, footStyles: { fillColor: [253, 243, 215], textColor: 20, fontStyle: 'bold' },
       styles: { fontSize: 9, halign: 'right' },
       didParseCell: (d) => { d.cell.styles.halign = d.column.index === 0 ? 'left' : 'right'; },
       alternateRowStyles: { fillColor: [248, 250, 252] },
@@ -948,7 +949,7 @@
       if (ben.hasCost) foot.push(fmtMoney(ben.employer), fmtMoney(ben.you));
       doc.autoTable({
         startY: y, margin: { left: M, right: M }, head: [h], body, foot: [foot],
-        headStyles: headStyle, footStyles: { fillColor: [235, 245, 244], textColor: 20, fontStyle: 'bold' },
+        headStyles: headStyle, footStyles: { fillColor: [253, 243, 215], textColor: 20, fontStyle: 'bold' },
         styles: { fontSize: 9 },
         didParseCell: (d) => { d.cell.styles.halign = d.column.index === 0 ? 'left' : 'right'; },
         alternateRowStyles: { fillColor: [248, 250, 252] },
@@ -977,7 +978,7 @@
         startY: y, margin: { left: M, right: M }, head: [dHead],
         body: dBody.length ? dBody : [[{ content: 'No time entries in this period.', colSpan: 8, styles: { halign: 'center', textColor: 120 } }]],
         foot: dBody.length ? [['Total', '', '', '', sum.brk >= MIN ? fmtHM(sum.brk) : '', fmtHM(sum.total), fmtHM(sum.ot), '']] : undefined,
-        headStyles: headStyle, footStyles: { fillColor: [235, 245, 244], textColor: 20, fontStyle: 'bold' },
+        headStyles: headStyle, footStyles: { fillColor: [253, 243, 215], textColor: 20, fontStyle: 'bold' },
         styles: { fontSize: 8.5, cellPadding: 4 },
         columnStyles: { 5: { fontStyle: 'bold' }, 7: { cellWidth: 150 } },
         didParseCell: (d) => { if ([4, 5, 6].includes(d.column.index)) d.cell.styles.halign = 'right'; },
@@ -1207,12 +1208,10 @@
     $('breakBtn').addEventListener('click', toggleBreak);
     if (!SR) document.body.classList.add('no-sr');
     $('voiceCmdBtn').hidden = !SR;
-    $('voiceHint').hidden = !SR;
     $('voiceCmdBtn').addEventListener('click', () => {
       const b = $('voiceCmdBtn');
-      listen(b, (t) => { b.textContent = '🎤 Voice command'; voiceCommand(t); }, (t) => { b.textContent = '“' + t + '”'; });
-      if (!b.classList.contains('listening')) b.textContent = '🎤 Voice command';
-      else b.textContent = 'Listening…';
+      listen(b, (t) => voiceCommand(t), (t) => toast('“' + t + '”'));
+      if (b.classList.contains('listening')) toast('Listening…');
     });
     document.addEventListener('click', (ev) => { const m = ev.target.closest('.mic'); if (m) { ev.preventDefault(); micForField(m); } });
     $('todayList').addEventListener('click', (ev) => { const li = ev.target.closest('li[data-id]'); if (li) openEdit(li.dataset.id); });
