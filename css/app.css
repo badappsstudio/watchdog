@@ -257,4 +257,4 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 
 .stat .value { font-size: clamp(15px, 4.8vw, 22px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 .sheet-actions { display: grid; grid-template-columns: 1fr 1fr; }
-.sheet-actions #addEntryBtn { grid-column: 1 / -1; }
+.pto-entry .tag { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .04em; padding: 2px 8px; border-radius: 99px; border: 1.5px solid var(--accent); color: var(--accent-text); }

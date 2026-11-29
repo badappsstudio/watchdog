@@ -11,6 +11,7 @@ A private, single-person time clock that runs entirely on your phone or computer
   - Every field in the add/edit form has a 🎤 button.
 - **Forgiving manual entry**: type times however you like: `7`, `730`, `7:30a`, `7.30 pm`, `0730`, `17:30`, `half past seven`, `quarter to four`, `noon`, `now`. Dates can be `today`, `yesterday`, `fri`, `last monday`, `11/20`, `nov 20`, `the 20th`, `3 days ago`. Breaks can be `30`, `1:15`, `half hour`, `an hour`, `1 1/2 hours`. Or type or say it all in one line: `fri 630-3 half hour lunch note Johnson kitchen`. A preview line shows how it was understood before you save.
   - If you skip AM/PM, it guesses: clock-in times from 5 to 11 are morning and 12 to 4 are afternoon. Clock-out is the next matching time after clock-in, so overnight shifts work.
+- **PTO**: tap **Use PTO** on the Timesheet (or say "used 8 hours PTO Friday") to log time off. Hours can be `8`, `7.5`, `7:30`, `half day` or `full day`. Your balance (starting balance in Settings + PTO earned from overtime − PTO used) shows on the Clock screen, in Reports and in PDFs. PTO hours are paid at your regular rate but do not count toward overtime or benefits.
 - **Timesheet**: week-by-week view with daily totals, regular and overtime hours, and gross pay. Tap any entry to fix it, or tap ＋ on a day to add one.
 - **Reports**: week, 2 weeks, month, quarter, year or a custom range, broken down by day, week or month.
 - **PDF export** for any period, with a summary, totals table, every punch and its notes, and optional signature lines. **CSV export** for spreadsheets.

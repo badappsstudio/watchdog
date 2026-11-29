@@ -1,5 +1,5 @@
 /* Offline service worker: caches the whole app on install and serves it cache-first. */
-const VERSION = 'timeclock-v5';
+const VERSION = 'timeclock-v6';
 const ASSETS = [
   './',
   './index.html',

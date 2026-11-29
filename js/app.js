@@ -8,7 +8,7 @@
   const KEY = 'timeclock.v1';
   const DEFAULT_SETTINGS = {
     name: '', employer: '', position: '',
-    rate: 0, currency: '$', otWeekly: 40, ptoRate: 0.5,
+    rate: 0, currency: '$', otWeekly: 40, ptoRate: 0.5, ptoStart: 0,
     weekStart: 0, rounding: 0, hoursFmt: 'hm', clock24: false,
     benefitsOn: true, benefitsHours: 40, benefitsCost: 0, benefitsPer: 'month',
   };
@@ -21,7 +21,13 @@
     s.settings = Object.assign({}, DEFAULT_SETTINGS, s.settings || {});
     s.meta = s.meta || {};
     s.entries = s.entries.filter(validEntry).map(normEntry);
+    s.pto = (Array.isArray(s.pto) ? s.pto : []).map(normPto).filter(Boolean);
     return s;
+  }
+  /** A day of PTO used: { id, day: 'YYYY-MM-DD', ms, note } */
+  function normPto(p) {
+    if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(p.day) || !(Number(p.ms) > 0)) return null;
+    return { id: p.id || uid(), day: p.day, ms: Number(p.ms), note: typeof p.note === 'string' ? p.note : '' };
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -135,10 +141,29 @@
     const reg = total - ot;
     const rate = Number(S().rate) || 0;
     // Overtime is paid at the normal rate (no premium) and also banks PTO.
-    const pay = rate > 0 ? (total / HOUR) * rate : null;
+    // PTO used is paid at the regular rate but doesn't count toward overtime or benefits.
+    const a = dayKey(from), b = dayKey(addDays(to, -1));
+    const ptoList = state.pto.filter((p) => p.day >= a && p.day <= b).sort((x, y) => (x.day < y.day ? -1 : x.day > y.day ? 1 : 0));
+    const ptoUsed = ptoList.reduce((acc, p) => acc + p.ms, 0);
+    const paid = total + ptoUsed;
+    const pay = rate > 0 ? (paid / HOUR) * rate : null;
     const pto = ot * (Number(S().ptoRate) || 0);
-    return { from, to, rows, total, ot, reg, brk, pay, pto, days: days.size };
+    return { from, to, rows, total, ot, reg, brk, pay, pto, ptoUsed, ptoList, paid, days: days.size };
   }
+
+  /** PTO balance just before `cutoff`: starting balance + earned − used. */
+  function ptoBalance(cutoff, now) {
+    now = now || Date.now();
+    const otMap = computeOT(now);
+    const k = Number(S().ptoRate) || 0;
+    let earned = 0;
+    for (const e of state.entries) if (e.start < cutoff) earned += (otMap.get(e.id) || 0) * k;
+    const ck = dayKey(cutoff);
+    const used = state.pto.filter((p) => p.day < ck).reduce((acc, p) => acc + p.ms, 0);
+    const start = (Number(S().ptoStart) || 0) * HOUR;
+    return { start, earned, used, balance: start + earned - used };
+  }
+  const fmtHs = (ms) => (ms < -MIN / 2 ? '−' : '') + fmtH(Math.abs(ms));
 
   /**
    * Benefits deal: each week, coverage = hours worked / full-coverage hours (max 100%).
@@ -254,7 +279,7 @@
     const week = summarize(wk0, addDays(wk0, 7), now);
     $('todayTotal').textContent = fmtH(today.total);
     $('weekTotal').textContent = fmtH(week.total);
-    $('weekPTO').textContent = fmtH(week.pto);
+    $('ptoBal').textContent = fmtHs(ptoBalance(addDays(startOfDay(now), 1), now).balance);
 
     const thr = Number(S().otWeekly) * HOUR;
     const bar = $('weekBar');
@@ -420,6 +445,7 @@
     }
     if (/\b(end|stop|finish(ed)?|done with|back from|over)\b.*\b(break|lunch)\b|\b(break|lunch)\b.*\b(over|done|finished)\b|\bback to work\b/.test(t)) { toggleBreak('end'); return; }
     if (/\b(start|take|taking|going (on|to)|on|begin)\b.*\b(break|lunch)\b|^\s*(break|lunch)( time)?\s*$/.test(t)) { toggleBreak('start'); return; }
+    if (/\b(pto|p\.\s?t\.\s?o|paid time off|vacation|day off|sick day|personal day)\b/i.test(t)) { openPto(null, null, raw); return; }
     const isIn = /\b(clock|punch|check|sign)(ed|ing)?\s*(me\s*)?in\b|\bstart(ing|ed)?\s+(work|my shift|the day|shift)\b/.test(t);
     const isOut = /\b(clock|punch|check|sign)(ed|ing)?\s*(me\s*)?out\b|\b(done|finished|stop(ping)?|quit(ting)?)\b.*\b(work|day|shift)\b|\bend(ing)?\s+(my\s+|the\s+)?(shift|day)\b|\bgoing home\b/.test(t);
     if (isIn || isOut) {
@@ -458,6 +484,7 @@
       $('sheetBen').textContent = `Benefits ${pctStr(b.pct)} covered` + (b.pct < 1 ? ` (${fmtH(b.hrs)} of ${S().benefitsHours} h)` : ' ✓') +
         (ben.hasCost ? ` · employer ${fmtMoney(b.employer)}, you ${fmtMoney(b.you)}` : '');
     } else $('sheetBen').textContent = '';
+    $('sheetPtoLine').textContent = sum.ptoUsed ? `PTO used ${fmtH(sum.ptoUsed)}` : '';
     $('sheetPay').textContent = sum.pay != null ? `Gross pay ${fmtMoney(sum.pay)}  ·  ${sum.days} day${sum.days === 1 ? '' : 's'} worked` : `${sum.days} day${sum.days === 1 ? '' : 's'} worked`;
 
     const todayKey = dayKey(now);
@@ -466,7 +493,8 @@
       const d0 = addDays(from, i), d1 = addDays(from, i + 1);
       const rows = sum.rows.filter((r) => r.e.start >= d0 && r.e.start < d1);
       const dayTotal = rows.reduce((a, r) => a + r.dur, 0);
-      const cls = ['day', dayKey(d0) === todayKey ? 'today' : '', rows.length ? '' : 'empty-day'].join(' ');
+      const ptoDay = sum.ptoList.filter((p) => p.day === dayKey(d0));
+      const cls = ['day', dayKey(d0) === todayKey ? 'today' : '', rows.length || ptoDay.length ? '' : 'empty-day'].join(' ');
       html += `<div class="${cls}"><div class="day-head"><span>${esc(fmtDowLong(d0))}<span class="dt">${esc(fmtDate(d0, { month: 'short', day: 'numeric' }))}</span></span><span>${rows.length ? fmtH(dayTotal) : ''}<button class="add-day photo-day" data-photo-day="${dayKey(d0)}" aria-label="Add photo to this day"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg></button><button class="add-day" data-day="${d0}" aria-label="Add entry for this day"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></span></div>`;
       for (const r of rows) {
         const e = r.e;
@@ -476,6 +504,9 @@
         if (e.end != null && startOfDay(e.end) !== startOfDay(e.start)) meta.push(`ends ${fmtDate(e.end, { weekday: 'short' })}`);
         if (e.note) meta.push(esc(e.note));
         html += `<button class="entry" data-id="${e.id}"><span class="times">${esc(fmtTime(e.start))} → ${e.end == null ? '<span class="live">on the clock</span>' : esc(fmtTime(e.end))}</span><span class="dur">${fmtH(r.dur)}</span>${meta.length ? `<span class="meta">${meta.join(' · ')}</span>` : ''}</button>`;
+      }
+      for (const p of ptoDay) {
+        html += `<button class="entry pto-entry" data-pto="${p.id}"><span class="times"><span class="tag">PTO</span></span><span class="dur">${fmtH(p.ms)}</span>${p.note ? `<span class="meta">${esc(p.note)}</span>` : ''}</button>`;
       }
       html += photoStrip(dayKey(d0)) + '</div>';
     }
@@ -627,6 +658,83 @@
     render();
   }
   function closeEdit() { stopListening(); $('editDlg').close(); }
+
+  // ---------- PTO used dialog ----------
+  let editingPto = null;
+  const PF = (n) => $('ptoForm').elements[n];
+  /** Hours from forgiving text: "8", "7.5", "7:30", "4 hours", "half day", "full day". Returns ms or null. */
+  function parseHoursText(txt) {
+    const t = String(txt || '').toLowerCase().trim();
+    if (!t) return null;
+    if (/half\s*(a\s*)?day/.test(t)) return 4 * HOUR;
+    if (/\b(full|whole|all)\s*day\b|^an?\s*day$|^day$/.test(t)) return 8 * HOUR;
+    if (/\d\s*:\s*\d/.test(t) || /\b(min|minutes?|mins?|hours?|hrs?|h)\b|\dh\b|\dm\b|half\s+(an\s+)?hour/.test(t)) {
+      const m = window.TCParse.parseMinutes(t);
+      return m != null ? m * MIN : null;
+    }
+    const n = /(\d+(?:\.\d+)?)/.exec(window.TCParse.normalize(t));
+    return n ? parseFloat(n[1]) * HOUR : null;
+  }
+  function openPto(id, day, spoken) {
+    $('ptoErr').textContent = '';
+    if (id) {
+      const p = state.pto.find((x) => x.id === id);
+      if (!p) return;
+      editingPto = id;
+      $('ptoTitle').textContent = 'Edit PTO';
+      PF('date').value = inputDate(fromLocalInput(p.day));
+      PF('hours').value = (p.ms / HOUR % 1 ? (p.ms / HOUR).toFixed(2) : String(p.ms / HOUR));
+      PF('note').value = p.note || '';
+      $('ptoDelete').hidden = false;
+    } else {
+      editingPto = 'new';
+      $('ptoTitle').textContent = 'Use PTO';
+      PF('date').value = inputDate(day != null ? day : (currentView === 'sheet' && sheetWeek !== startOfWeek(Date.now()) ? sheetWeek : startOfDay(Date.now())));
+      PF('hours').value = '8';
+      PF('note').value = '';
+      $('ptoDelete').hidden = true;
+      if (spoken) {
+        const d = window.TCParse.parseDate(spoken);
+        if (d != null) PF('date').value = inputDate(d);
+        const hm = /(\d+(?:\.\d+)?\s*(?:hours?|hrs?|h\b)|half\s*(?:a\s*)?day|(?:full|whole)\s*day)/i.exec(window.TCParse.normalize(spoken));
+        if (hm) { const ms = parseHoursText(hm[1]); if (ms) PF('hours').value = String(+(ms / HOUR).toFixed(2)); }
+        const nm = /\b(?:notes?|for)\b\s*:?\s*(.+)$/i.exec(spoken);
+        if (nm) PF('note').value = nm[1].trim();
+      }
+    }
+    updatePtoPreview();
+    $('ptoDlg').showModal();
+  }
+  function readPto() {
+    const dTxt = PF('date').value.trim();
+    const day = dTxt ? window.TCParse.parseDate(dTxt) : startOfDay(Date.now());
+    if (day == null) return { error: `Couldn’t understand the date “${dTxt}”.` };
+    const ms = parseHoursText(PF('hours').value);
+    if (!(ms > 0)) return { error: 'Enter how many hours (like 8, 4, 7.5 or “half day”).' };
+    if (ms > 24 * HOUR) return { error: 'That’s more than 24 hours in one day.' };
+    return { day: dayKey(day), ms, note: PF('note').value.trim() };
+  }
+  function updatePtoPreview() {
+    const r = readPto(), el = $('ptoPreview');
+    el.classList.toggle('bad', !!r.error);
+    el.textContent = r.error || `${fmtDate(fromLocalInput(r.day), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} · ${fmtH(r.ms)} PTO`;
+  }
+  function savePto(ev) {
+    ev.preventDefault();
+    const r = readPto();
+    if (r.error) { $('ptoErr').textContent = r.error; return; }
+    if (editingPto === 'new') state.pto.push({ id: uid(), day: r.day, ms: r.ms, note: r.note });
+    else Object.assign(state.pto.find((x) => x.id === editingPto), r);
+    save();
+    stopListening(); $('ptoDlg').close();
+    toast(`PTO saved · balance ${fmtHs(ptoBalance(addDays(startOfDay(Date.now()), 1)).balance)}`);
+    render();
+  }
+  function deletePto() {
+    if (!editingPto || editingPto === 'new' || !confirm('Delete this PTO entry?')) return;
+    state.pto = state.pto.filter((x) => x.id !== editingPto);
+    save(); stopListening(); $('ptoDlg').close(); toast('PTO entry deleted'); render();
+  }
   function deleteEdit() {
     if (!editing || editing === 'new') return;
     if (!confirm('Delete this entry?')) return;
@@ -720,6 +828,9 @@
     $('repOT').textContent = fmtH(sum.ot);
     $('repPTO').textContent = fmtH(sum.pto);
     $('repPay').textContent = sum.pay != null ? fmtMoney(sum.pay) : '—';
+    $('repPtoUsed').textContent = fmtH(sum.ptoUsed);
+    $('repPtoBal').textContent = fmtHs(ptoBalance(Math.min(to, addDays(startOfDay(now), 1)), now).balance);
+    $('repPaid').textContent = fmtH(sum.paid);
 
     const { mode, out } = buckets(from, to, now);
     const showPay = sum.pay != null;
@@ -901,9 +1012,11 @@
       ['Total hours', `${fmtHM(sum.total)}  (${fmtDec(sum.total)} h)`, 'Days worked', String(sum.days)],
       ['Regular hours', `${fmtHM(sum.reg)}  (${fmtDec(sum.reg)} h)`, 'Shifts', String(sum.rows.length)],
       ['Overtime hours', `${fmtHM(sum.ot)}  (${fmtDec(sum.ot)} h)`, 'PTO earned', `${fmtHM(sum.pto)}  (${fmtDec(sum.pto)} h)`],
-      ['Paid hours', `${fmtHM(sum.total)}  (${fmtDec(sum.total)} h)`, 'Avg per day worked', sum.days ? fmtHM(sum.total / sum.days) : '0:00'],
+      ['Paid hours', `${fmtHM(sum.paid)}  (${fmtDec(sum.paid)} h)${sum.ptoUsed ? ' incl. PTO' : ''}`, 'Avg per day worked', sum.days ? fmtHM(sum.total / sum.days) : '0:00'],
       ['Unpaid breaks', `${fmtHM(sum.brk)}  (${fmtDec(sum.brk)} h)`, showPay ? 'Gross pay' : 'Overtime rule', showPay ? fmtMoney(sum.pay) : otRuleText()],
     ];
+    const bal = ptoBalance(Math.min(to, addDays(startOfDay(now), 1)), now);
+    summaryBody.push(['PTO used', `${fmtHM(sum.ptoUsed)}  (${fmtDec(sum.ptoUsed)} h)`, `PTO balance${to > now ? ' (today)' : ''}`, `${fmtHs(bal.balance)}  (${(bal.balance / HOUR).toFixed(2)} h)`]);
     const ben = benefitWeeks(from, to, now);
     if (ben) summaryBody.push(['Benefits covered', ben.counted ? `${pctStr(ben.avg)} avg (${ben.full} of ${ben.counted} wk full)` : '—', ben.hasCost ? 'Employer / you' : 'Full coverage at', ben.hasCost ? `${fmtMoney(ben.employer)} / ${fmtMoney(ben.you)}` : `${s.benefitsHours} h/week`]);
     if (showPay) summaryBody.push(['Hourly rate', fmtMoney(Number(s.rate)), 'Overtime rule', otRuleText()]);
@@ -966,6 +1079,21 @@
       doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(110);
       const lines = doc.splitTextToSize(benefitRuleText(), W - 2 * M);
       doc.text(lines, M, y); y += lines.length * 10 + 14;
+    }
+
+    // PTO used
+    if (sum.ptoList.length) {
+      sectionTitle('PTO used');
+      doc.autoTable({
+        startY: y, margin: { left: M, right: M }, head: [['Date', 'Day', 'Hours', 'Note']],
+        body: sum.ptoList.map((p) => { const t = fromLocalInput(p.day); return [fmtDate(t, { month: '2-digit', day: '2-digit', year: 'numeric' }), fmtDow(t), fmtHM(p.ms), p.note || '']; }),
+        foot: [['Total', '', fmtHM(sum.ptoUsed), '']],
+        headStyles: headStyle, footStyles: { fillColor: [253, 243, 215], textColor: 20, fontStyle: 'bold' },
+        styles: { fontSize: 8.5, cellPadding: 4 }, columnStyles: { 3: { cellWidth: 260 } },
+        didParseCell: (d) => { if (d.column.index === 2) d.cell.styles.halign = 'right'; },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+      });
+      y = doc.lastAutoTable.finalY + 20;
     }
 
     // Detail
@@ -1095,12 +1223,15 @@
   function exportCsv(from, to) {
     const sum = summarize(from, to, Date.now());
     const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
-    const lines = [['Date', 'Day', 'Clock In', 'Clock Out', 'Break (min)', 'Hours (h:mm)', 'Hours (decimal)', 'Overtime (decimal)', 'PTO earned (decimal)', 'Note'].map(q).join(',')];
+    const lines = [['Date', 'Day', 'Clock In', 'Clock Out', 'Break (min)', 'Hours (h:mm)', 'Hours (decimal)', 'Overtime (decimal)', 'PTO earned (decimal)', 'PTO used (decimal)', 'Note'].map(q).join(',')];
     for (const { e, dur, ot, brk } of sum.rows) {
       lines.push([dayKey(e.start), fmtDow(e.start), toLocalInput(e.start).replace('T', ' '), e.end == null ? '' : toLocalInput(e.end).replace('T', ' '),
-        Math.round(brk / MIN), fmtHM(dur), fmtDec(dur), fmtDec(ot), fmtDec(ot * (Number(S().ptoRate) || 0)), e.note || ''].map(q).join(','));
+        Math.round(brk / MIN), fmtHM(dur), fmtDec(dur), fmtDec(ot), fmtDec(ot * (Number(S().ptoRate) || 0)), '', e.note || ''].map(q).join(','));
     }
-    lines.push(['Total', '', '', '', Math.round(sum.brk / MIN), fmtHM(sum.total), fmtDec(sum.total), fmtDec(sum.ot), fmtDec(sum.pto), ''].map(q).join(','));
+    for (const p of sum.ptoList) {
+      lines.push([p.day, fmtDow(fromLocalInput(p.day)), 'PTO', '', '', '', '', '', '', fmtDec(p.ms), p.note || ''].map(q).join(','));
+    }
+    lines.push(['Total', '', '', '', Math.round(sum.brk / MIN), fmtHM(sum.total), fmtDec(sum.total), fmtDec(sum.ot), fmtDec(sum.pto), fmtDec(sum.ptoUsed), ''].map(q).join(','));
     saveFile(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }), `Timesheet_${fileStamp(from, to)}.csv`, 'text/csv');
   }
 
@@ -1166,7 +1297,7 @@
     let photos = [];
     try { photos = await Promise.all(PH.list.map(async (p) => ({ id: p.id, day: p.day, w: p.w, h: p.h, caption: p.caption, created: p.created, data: await blobToDataURL(p.blob) }))); }
     catch (e) { toast('Some photos could not be added to the backup.'); }
-    const data = { app: 'timeclock', version: 2, exportedAt: new Date().toISOString(), settings: state.settings, entries: state.entries, photos };
+    const data = { app: 'timeclock', version: 2, exportedAt: new Date().toISOString(), settings: state.settings, entries: state.entries, pto: state.pto, photos };
     state.meta.lastBackup = Date.now();
     save();
     saveFile(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `TimeClock_backup_${dayKey(Date.now())}.json`, 'application/json');
@@ -1182,6 +1313,7 @@
       const photos = Array.isArray(data.photos) ? data.photos.filter((p) => p && typeof p.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.day)) : null;
       if (!confirm(`Restore ${entries.length} entries${photos ? ` and ${photos.length} photos` : ''} from this backup? This replaces the ${state.entries.length} entries${photos ? ` and ${PH.list.length} photos` : ''} currently on this device.`)) return;
       state.entries = entries;
+      state.pto = (Array.isArray(data.pto) ? data.pto : []).map(normPto).filter(Boolean);
       state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings || {});
       save();
       if (photos && PH.db) {
@@ -1200,7 +1332,7 @@
   function wipe() {
     if (!confirm('Erase ALL time entries and settings from this device? This cannot be undone.')) return;
     if (prompt('Type ERASE to confirm') !== 'ERASE') return;
-    state = { entries: [], settings: Object.assign({}, DEFAULT_SETTINGS), meta: {} };
+    state = { entries: [], pto: [], settings: Object.assign({}, DEFAULT_SETTINGS), meta: {} };
     save();
     if (PH.db) idbReq('readwrite', (st) => st.clear()).catch(() => {});
     PH.list = [];
@@ -1255,9 +1387,15 @@
       if (ph) { pickPhotos(ph.dataset.photoDay); return; }
       const a = ev.target.closest('.add-day');
       if (a) { openEdit(null, Number(a.dataset.day)); return; }
+      const pt = ev.target.closest('[data-pto]'); if (pt) { openPto(pt.dataset.pto); return; }
       const b = ev.target.closest('.entry'); if (b) openEdit(b.dataset.id);
     });
     $('addEntryBtn').addEventListener('click', () => openEdit(null));
+    $('usePtoBtn').addEventListener('click', () => openPto(null));
+    $('ptoForm').addEventListener('submit', savePto);
+    $('ptoForm').addEventListener('input', () => { $('ptoErr').textContent = ''; updatePtoPreview(); });
+    $('ptoCancel').addEventListener('click', () => { stopListening(); $('ptoDlg').close(); });
+    $('ptoDelete').addEventListener('click', deletePto);
     $('sheetPdfBtn').addEventListener('click', () => {
       const from = sheetWeek, to = addDays(sheetWeek, 7);
       exportPdf(from, to, `Week of ${fmtDate(from, { month: 'long', day: 'numeric', year: 'numeric' })}`, { detail: true, sign: $('optSign').checked, photos: $('optPhotos').checked });

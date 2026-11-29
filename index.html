@@ -47,7 +47,7 @@
       <div class="stats">
         <div class="stat"><span class="label">Today</span><span class="value" id="todayTotal">0:00</span></div>
         <div class="stat"><span class="label">This week</span><span class="value" id="weekTotal">0:00</span></div>
-        <div class="stat"><span class="label">PTO earned</span><span class="value" id="weekPTO">0:00</span></div>
+        <div class="stat"><span class="label">PTO balance</span><span class="value" id="ptoBal">0:00</span></div>
       </div>
       <div class="progress-wrap">
         <div class="progress"><div class="bar" id="weekBar"></div></div>
@@ -82,12 +82,14 @@
         <div class="stat"><span class="label">PTO earned</span><span class="value" id="sheetPTO">0:00</span></div>
       </div>
       <div class="stat-line" id="sheetPay"></div>
+      <div class="stat-line" id="sheetPtoLine"></div>
       <div class="stat-line" id="sheetBen"></div>
 
       <div id="sheetDays"></div>
 
       <div class="row-actions sheet-actions">
         <button class="btn" id="addEntryBtn">+ Add entry</button>
+        <button class="btn" id="usePtoBtn">Use PTO</button>
         <button class="btn primary" id="sheetPdfBtn">PDF for this week</button>
         <button class="btn" id="sheetShareBtn">Share this week</button>
       </div>
@@ -125,6 +127,12 @@
         <div class="stat"><span class="label">Overtime</span><span class="value" id="repOT">0:00</span></div>
         <div class="stat"><span class="label">PTO earned</span><span class="value" id="repPTO">0:00</span></div>
         <div class="stat"><span class="label">Gross pay</span><span class="value" id="repPay">—</span></div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><span class="label">PTO used</span><span class="value" id="repPtoUsed">0:00</span></div>
+        <div class="stat"><span class="label">PTO balance</span><span class="value" id="repPtoBal">0:00</span></div>
+        <div class="stat"><span class="label">Paid hours</span><span class="value" id="repPaid">0:00</span></div>
       </div>
 
       <div class="card" id="benCard" hidden>
@@ -173,6 +181,7 @@
           <label>Overtime after (hrs / week) <input name="otWeekly" type="number" min="0" step="0.25"></label>
           <label>PTO per overtime hour <input name="ptoRate" type="number" min="0" step="0.05"></label>
         </div>
+        <label>Starting PTO balance (hours) <input name="ptoStart" type="number" min="0" step="0.25" placeholder="0"></label>
         <p class="hint">Overtime is paid at your regular rate and also earns PTO. With 40 and 0.5: work 50 h → paid for 50 h + 5 h PTO. Set overtime hours to 0 to turn it off.</p>
 
         <h2>Benefits deal</h2>
@@ -284,6 +293,35 @@
         <button type="button" class="btn danger" id="editDelete">Delete</button>
         <span class="spacer"></span>
         <button type="button" class="btn" id="editCancel">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- PTO used dialog -->
+  <dialog id="ptoDlg">
+    <form class="form" id="ptoForm" novalidate>
+      <h2 id="ptoTitle">Use PTO</h2>
+      <div class="grid2">
+        <div class="fld">
+          <label for="p-date">Date</label>
+          <div class="with-mic"><input id="p-date" name="date" type="text" autocomplete="off" placeholder="today, fri, 12/24…"><button type="button" class="mic" data-for="p-date" aria-label="Dictate date"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
+        </div>
+        <div class="fld">
+          <label for="p-hours">Hours</label>
+          <div class="with-mic"><input id="p-hours" name="hours" type="text" autocomplete="off" placeholder="8, 4, half day…"><button type="button" class="mic" data-for="p-hours" aria-label="Dictate hours"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
+        </div>
+      </div>
+      <div class="fld">
+        <label for="p-note">Note</label>
+        <div class="with-mic"><textarea id="p-note" name="note" rows="2" maxlength="500" placeholder="Vacation, sick, appointment…"></textarea><button type="button" class="mic" data-for="p-note" data-mode="append" aria-label="Dictate note"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
+      </div>
+      <p class="preview" id="ptoPreview"></p>
+      <p class="error" id="ptoErr"></p>
+      <div class="row-actions">
+        <button type="button" class="btn danger" id="ptoDelete">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="ptoCancel">Cancel</button>
         <button type="submit" class="btn primary">Save</button>
       </div>
     </form>
