@@ -1,8 +1,10 @@
-/* Time Clock — offline, single-user time clock PWA.
- * All data lives in localStorage on this device. No network calls.
+/* Watch Dog — offline-first, single-user time clock PWA.
+ * Data lives in localStorage/IndexedDB on this device, optionally synced to the user's Google Drive.
  */
 (() => {
   'use strict';
+  const APP_VERSION = '2.0.0';
+  const APP_UPDATED = 'Nov 29, 2026';
 
   // ---------- Storage ----------
   const KEY = 'timeclock.v1';
@@ -11,6 +13,7 @@
     rate: 0, currency: '$', otWeekly: 40, ptoRate: 0.5, ptoStart: 0,
     weekStart: 0, rounding: 0, hoursFmt: 'hm', clock24: false,
     benefitsOn: true, benefitsHours: 40, benefitsCost: 0, benefitsPer: 'month',
+    warnHours: 12, mileRate: 0.70,
   };
   let state = load();
 
@@ -22,16 +25,38 @@
     s.meta = s.meta || {};
     s.entries = s.entries.filter(validEntry).map(normEntry);
     s.pto = (Array.isArray(s.pto) ? s.pto : []).map(normPto).filter(Boolean);
+    s.expenses = (Array.isArray(s.expenses) ? s.expenses : []).map(normExp).filter(Boolean);
+    s.holidays = (Array.isArray(s.holidays) ? s.holidays : []).map(normHol).filter(Boolean);
+    s.deleted = s.deleted && typeof s.deleted === 'object' ? s.deleted : {}; // id -> time deleted (for sync)
+    s.undo = Array.isArray(s.undo) ? s.undo : [];                          // recent punch changes (this device only)
     return s;
   }
+  /** Mark a record as changed now (used to merge with other devices). */
+  const stamp = (r) => { r.updated = Date.now(); return r; };
+  const tombstone = (id) => { state.deleted[id] = Date.now(); };
+  // function declarations (hoisted) because load() runs before this point
+  function isDay(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || ''); }
+  function str(v) { return typeof v === 'string' ? v : ''; }
   /** A day of PTO used: { id, day: 'YYYY-MM-DD', ms, note } */
   function normPto(p) {
-    if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(p.day) || !(Number(p.ms) > 0)) return null;
-    return { id: p.id || uid(), day: p.day, ms: Number(p.ms), note: typeof p.note === 'string' ? p.note : '' };
+    if (!p || !isDay(p.day) || !(Number(p.ms) > 0)) return null;
+    return { id: p.id || uid(), day: p.day, ms: Number(p.ms), note: str(p.note), updated: Number(p.updated) || 0 };
   }
-  function save() {
+  /** Mileage or expense: { id, day, kind: 'miles'|'expense', miles, amount, vendor, note, photoId } */
+  function normExp(x) {
+    if (!x || !isDay(x.day) || (x.kind !== 'miles' && x.kind !== 'expense')) return null;
+    return { id: x.id || uid(), day: x.day, kind: x.kind, miles: Math.max(0, Number(x.miles) || 0), amount: Math.max(0, Number(x.amount) || 0),
+      vendor: str(x.vendor), note: str(x.note), photoId: str(x.photoId), updated: Number(x.updated) || 0 };
+  }
+  /** An (unpaid) holiday: { id, day, name } */
+  function normHol(x) {
+    if (!x || !isDay(x.day)) return null;
+    return { id: x.id || uid(), day: x.day, name: str(x.name) || 'Holiday', updated: Number(x.updated) || 0 };
+  }
+  function save(opts) {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { toast('Could not save — storage is full or blocked.'); }
+    if (!(opts && opts.noSync)) scheduleSync();
   }
   function validEntry(e) { return e && Number.isFinite(e.start); }
   function normEntry(e) {
@@ -42,6 +67,7 @@
       breakMs: Math.max(0, Number(e.breakMs) || 0),
       breakStart: Number.isFinite(e.breakStart) ? e.breakStart : null,
       note: typeof e.note === 'string' ? e.note : '',
+      updated: Number(e.updated) || 0,
     };
   }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
@@ -89,6 +115,7 @@
   function fmtMoney(n) {
     return S().currency + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
+  const fmtMiles = (n) => (Math.round(n * 10) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 });
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   // ---------- Time math ----------
@@ -148,7 +175,14 @@
     const paid = total + ptoUsed;
     const pay = rate > 0 ? (paid / HOUR) * rate : null;
     const pto = ot * (Number(S().ptoRate) || 0);
-    return { from, to, rows, total, ot, reg, brk, pay, pto, ptoUsed, ptoList, paid, days: days.size };
+    const inRange = (x) => x.day >= a && x.day <= b;
+    const byDay = (x, y) => (x.day < y.day ? -1 : x.day > y.day ? 1 : 0);
+    const expList = state.expenses.filter(inRange).sort(byDay);
+    const miles = expList.reduce((acc, x) => acc + (x.kind === 'miles' ? x.miles : 0), 0);
+    const mileAmt = miles * (Number(S().mileRate) || 0);
+    const expAmt = expList.reduce((acc, x) => acc + (x.kind === 'expense' ? x.amount : 0), 0);
+    const holList = state.holidays.filter(inRange).sort(byDay);
+    return { from, to, rows, total, ot, reg, brk, pay, pto, ptoUsed, ptoList, paid, days: days.size, expList, miles, mileAmt, expAmt, reimb: mileAmt + expAmt, holList };
   }
 
   /** PTO balance just before `cutoff`: starting balance + earned − used. */
@@ -235,7 +269,66 @@
     if (currentView === 'clock') renderClock();
     else if (currentView === 'sheet') renderSheet();
     else if (currentView === 'reports') renderReports();
+    else if (currentView === 'stats') renderStats();
     else if (currentView === 'settings') renderSettings();
+  }
+
+  // ---------- Undo (per punch entry, for 30 minutes) ----------
+  const UNDO_MS = 30 * MIN;
+  const UNDO_LABEL = { in: 'clock in', out: 'clock out', brk: 'break', brkEnd: 'end of break', edit: 'edit', add: 'new entry', del: 'delete' };
+  function pushUndo(entryId, kind, before) {
+    state.undo.push({ id: uid(), entryId, kind, ts: Date.now(), before: before ? JSON.parse(JSON.stringify(before)) : null });
+    pruneUndo();
+  }
+  function pruneUndo() { const cut = Date.now() - UNDO_MS; state.undo = state.undo.filter((u) => u.ts >= cut); }
+  function latestUndo(entryId) {
+    const cut = Date.now() - UNDO_MS;
+    for (let i = state.undo.length - 1; i >= 0; i--) { const u = state.undo[i]; if (u.entryId === entryId && u.ts >= cut) return u; }
+    return null;
+  }
+  function undoBtn(entryId) {
+    const u = latestUndo(entryId);
+    if (!u) return '';
+    const left = Math.max(1, Math.ceil((u.ts + UNDO_MS - Date.now()) / MIN));
+    return `<button type="button" class="undo-btn" data-undo="${u.id}" title="Available for ${left} more min">Undo ${UNDO_LABEL[u.kind] || 'change'}</button>`;
+  }
+  /** Entries deleted in the last 30 minutes (so they can be restored in place). */
+  function deletedGhosts(from, to) {
+    const out = [];
+    const seen = new Set();
+    for (let i = state.undo.length - 1; i >= 0; i--) {
+      const u = state.undo[i];
+      if (seen.has(u.entryId)) continue;
+      seen.add(u.entryId);
+      if (u.kind === 'del' && u.ts >= Date.now() - UNDO_MS && u.before && u.before.start >= from && u.before.start < to && !state.entries.some((e) => e.id === u.entryId)) out.push(u);
+    }
+    return out;
+  }
+  function ghostRow(u, tag) {
+    const b = u.before;
+    const txt = `Deleted: ${esc(fmtTime(b.start))} → ${b.end == null ? 'open' : esc(fmtTime(b.end))}`;
+    return tag === 'li'
+      ? `<li class="ghost"><span>${txt}</span><button type="button" class="undo-btn" data-undo="${u.id}">Undo delete</button></li>`
+      : `<div class="entry ghost"><span class="times">${txt}</span><span class="dur"><button type="button" class="undo-btn" data-undo="${u.id}">Undo delete</button></span></div>`;
+  }
+  function doUndo(undoId) {
+    const u = state.undo.find((x) => x.id === undoId);
+    if (!u || u.ts < Date.now() - UNDO_MS) { toast('That change is more than 30 minutes old and can’t be undone.'); render(); return; }
+    const idx = state.entries.findIndex((e) => e.id === u.entryId);
+    if (!u.before) {
+      if (idx >= 0) state.entries.splice(idx, 1);
+      tombstone(u.entryId);
+    } else {
+      const restored = stamp(normEntry(u.before));
+      if (restored.end == null && state.entries.some((e) => e.end == null && e.id !== restored.id)) { toast('Can’t undo: you’re clocked in on another entry.'); return; }
+      if (idx >= 0) state.entries[idx] = restored; else state.entries.push(restored);
+      delete state.deleted[u.entryId];
+    }
+    state.undo = state.undo.filter((x) => x.id !== u.id);
+    save();
+    vibrate();
+    toast(`Undid ${UNDO_LABEL[u.kind] || 'change'}`);
+    render();
   }
 
   // ---------- Clock view ----------
@@ -307,13 +400,25 @@
     $('todayPhotos').innerHTML = photoStrip(dayKey(now));
 
     const ul = $('todayList');
-    if (!today.rows.length) {
-      ul.innerHTML = '<li class="empty">No punches yet today</li>';
+    const ghosts = deletedGhosts(startOfDay(now), addDays(startOfDay(now), 1)).map((u) => ghostRow(u, 'li')).join('');
+    let listHtml;
+    if (!today.rows.length && !ghosts) {
+      listHtml = '<li class="empty">No punches yet today</li>';
     } else {
-      ul.innerHTML = today.rows.map(({ e, dur, brk }) =>
-        `<li data-id="${e.id}"><span>${esc(fmtTime(e.start))} → ${e.end == null ? '<b>now</b>' : esc(fmtTime(e.end))}${brk >= MIN ? ` <small class="hint">(${Math.round(brk / MIN)}m break)</small>` : ''}${e.note ? `<span class="pnote">${esc(e.note)}</span>` : ''}</span><b>${fmtH(dur)}</b></li>`
-      ).join('');
+      listHtml = today.rows.map(({ e, dur, brk }) =>
+        `<li data-id="${e.id}"><span>${esc(fmtTime(e.start))} → ${e.end == null ? '<b>now</b>' : esc(fmtTime(e.end))}${brk >= MIN ? ` <small class="hint">(${Math.round(brk / MIN)}m break)</small>` : ''}${e.note ? `<span class="pnote">${esc(e.note)}</span>` : ''}${undoBtn(e.id)}</span><b>${fmtH(dur)}</b></li>`
+      ).join('') + ghosts;
     }
+    if (ul._html !== listHtml) { ul.innerHTML = listHtml; ul._html = listHtml; }
+
+    renderWeekSummary(now);
+    $('drivePrompt').hidden = !clientId() || !!gMeta() || !!state.meta.drivePromptDismissed;
+
+    // Forgot to clock out?
+    const warnH = Number(S().warnHours) || 0;
+    const long = open && warnH > 0 && now - open.start > warnH * HOUR;
+    $('longWarn').hidden = !long;
+    if (long) $('longWarnText').textContent = `You’ve been clocked in for ${fmtHM(now - open.start)} (since ${fmtTime(open.start)}${startOfDay(open.start) !== startOfDay(now) ? ' ' + fmtDate(open.start, { weekday: 'short' }) : ''}). Forgot to clock out?`;
   }
 
   let punchLock = false;
@@ -324,7 +429,9 @@
     if (start > now + MIN) { toast('That clock-in time is in the future.'); return false; }
     const last = sorted().filter((e) => e.end != null).pop();
     if (last && start < last.end) { toast(`That overlaps your last shift (ended ${fmtTime(last.end)}).`); return false; }
-    state.entries.push({ id: uid(), start, end: null, breakMs: 0, breakStart: null, note: '' });
+    const id = uid();
+    state.entries.push({ id, start, end: null, breakMs: 0, breakStart: null, note: '', updated: Date.now() });
+    pushUndo(id, 'in', null);
     save();
     toast(`Clocked in at ${fmtTime(start)}`);
     return true;
@@ -336,6 +443,8 @@
     const end = at != null ? at : now;
     if (end > now + MIN) { toast('That clock-out time is in the future.'); return false; }
     if (end <= open.start) { toast(`Clock out must be after ${fmtTime(open.start)}.`); return false; }
+    pushUndo(open.id, 'out', open);
+    stamp(open);
     if (open.breakStart) { open.breakMs += Math.max(0, Math.min(end, now) - open.breakStart); open.breakStart = null; }
     const noteEl = $('shiftNote');
     if (document.activeElement === noteEl || noteEl.value.trim() !== (open.note || '')) open.note = noteEl.value.trim();
@@ -358,6 +467,8 @@
     const onBreak = !!open.breakStart;
     if (want === 'start' && onBreak) { toast('Already on break.'); return; }
     if (want === 'end' && !onBreak) { toast('You are not on a break.'); return; }
+    pushUndo(open.id, onBreak ? 'brkEnd' : 'brk', open);
+    stamp(open);
     if (onBreak) {
       const len = now - open.breakStart;
       open.breakMs += len;
@@ -446,6 +557,9 @@
     if (/\b(end|stop|finish(ed)?|done with|back from|over)\b.*\b(break|lunch)\b|\b(break|lunch)\b.*\b(over|done|finished)\b|\bback to work\b/.test(t)) { toggleBreak('end'); return; }
     if (/\b(start|take|taking|going (on|to)|on|begin)\b.*\b(break|lunch)\b|^\s*(break|lunch)( time)?\s*$/.test(t)) { toggleBreak('start'); return; }
     if (/\b(pto|p\.\s?t\.\s?o|paid time off|vacation|day off|sick day|personal day)\b/i.test(t)) { openPto(null, null, raw); return; }
+    if (/\b(miles?|mileage|drove)\b/i.test(t)) { openExp(null, null, 'miles', raw); return; }
+    if (/\b(spent|expense|bought|paid for|receipt|purchase)\b|\$\s?\d/i.test(t)) { openExp(null, null, 'expense', raw); return; }
+    if (/\bholiday\b/i.test(t)) { openHol(null, window.TCParse.parseDate(raw)); return; }
     const isIn = /\b(clock|punch|check|sign)(ed|ing)?\s*(me\s*)?in\b|\bstart(ing|ed)?\s+(work|my shift|the day|shift)\b/.test(t);
     const isOut = /\b(clock|punch|check|sign)(ed|ing)?\s*(me\s*)?out\b|\b(done|finished|stop(ping)?|quit(ting)?)\b.*\b(work|day|shift)\b|\bend(ing)?\s+(my\s+|the\s+)?(shift|day)\b|\bgoing home\b/.test(t);
     if (isIn || isOut) {
@@ -467,6 +581,128 @@
     toast(`Didn’t catch that: “${raw}”`);
   }
 
+  // ---------- Weekly summary (shown once a new week starts) ----------
+  function renderWeekSummary(now) {
+    const card = $('weekSummary');
+    const last = addDays(startOfWeek(now), -7);
+    const sum = summarize(last, addDays(last, 7), now);
+    const any = sum.rows.length || sum.ptoUsed || sum.expList.length;
+    const show = any && state.meta.summarySeen !== last;
+    card.hidden = !show;
+    if (!show) return;
+    const ben = benefitWeeks(last, addDays(last, 7), now);
+    const items = [
+      ['Hours worked', fmtH(sum.total)],
+      ['Overtime', sum.ot ? `${fmtH(sum.ot)} → ${fmtH(sum.pto)} PTO` : '0:00'],
+      ben ? ['Benefits', pctStr(ben.rows[0].pct) + ' covered'] : null,
+      sum.pay != null ? ['Gross pay', fmtMoney(sum.pay)] : null,
+      sum.ptoUsed ? ['PTO used', fmtH(sum.ptoUsed)] : null,
+      sum.miles ? ['Mileage', `${fmtMiles(sum.miles)} mi · ${fmtMoney(sum.mileAmt)}`] : null,
+      sum.expAmt ? ['Expenses', fmtMoney(sum.expAmt)] : null,
+    ].filter(Boolean);
+    const html = `<h2>Last week · ${esc(fmtDate(last, { month: 'short', day: 'numeric' }))} – ${esc(fmtDate(addDays(last, 6), { month: 'short', day: 'numeric' }))}</h2>
+      <dl class="kv">${items.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+    const body = $('weekSummaryBody');
+    if (body._html !== html) { body.innerHTML = html; body._html = html; }
+  }
+
+  // ---------- Stats (year to date) ----------
+  let statsYear = new Date().getFullYear();
+  function renderStats() {
+    const now = Date.now();
+    const y0 = new Date(statsYear, 0, 1).getTime(), y1 = new Date(statsYear + 1, 0, 1).getTime();
+    const thisYear = statsYear === new Date(now).getFullYear();
+    const end = thisYear ? addDays(startOfDay(now), 1) : y1;
+    $('statsYear').textContent = thisYear ? `${statsYear} · year to date` : String(statsYear);
+    $('statsNext').disabled = thisYear;
+    const sum = summarize(y0, end, now);
+    // benefits: only count weeks since you started using the app
+    const firstStart = state.entries.reduce((m, e) => Math.min(m, e.start), Infinity);
+    const benFrom = Math.max(y0, isFinite(firstStart) ? startOfWeek(firstStart) : y0);
+    const ben = benFrom < end ? benefitWeeks(benFrom, end, now) : null;
+    const bal = ptoBalance(end, now);
+    // weeks that had any work
+    const weeks = new Set(sum.rows.filter((r) => r.dur > 0).map((r) => startOfWeek(r.e.start)));
+    const longest = sum.rows.reduce((m, r) => (r.dur > m.dur ? r : m), { dur: 0 });
+    const m0 = thisYear ? startOfMonth(now) : null;
+    const thisMonth = m0 != null ? summarize(m0, addMonths(m0, 1), now) : null;
+    const lastMonth = m0 != null ? summarize(addMonths(m0, -1), m0, now) : null;
+    const photos = PH.list.filter((p) => p.day >= dayKey(y0) && p.day < dayKey(y1)).length;
+    $('stHours').textContent = fmtH(sum.total);
+    $('stPay').textContent = sum.pay != null ? fmtMoney(sum.pay) : '—';
+    $('stDays').textContent = sum.days;
+    const card = (title, rows) => `<div class="card"><h2>${title}</h2><dl class="kv">${rows.filter(Boolean).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>`;
+    let html = '';
+    html += card('Time', [
+      ['Hours worked', fmtH(sum.total)],
+      ['Days worked', String(sum.days)],
+      ['Average per day worked', sum.days ? fmtH(sum.total / sum.days) : '—'],
+      ['Average per week worked', weeks.size ? fmtH(sum.total / weeks.size) : '—'],
+      ['Overtime', fmtH(sum.ot)],
+      ['Unpaid breaks', fmtH(sum.brk)],
+      longest.dur ? ['Longest shift', `${fmtH(longest.dur)} on ${fmtDate(longest.e.start, { month: 'short', day: 'numeric' })}`] : null,
+      thisMonth ? ['This month', fmtH(thisMonth.total)] : null,
+      lastMonth ? ['Last month', fmtH(lastMonth.total)] : null,
+    ]);
+    html += card('Pay & PTO', [
+      sum.pay != null ? ['Gross pay', fmtMoney(sum.pay)] : ['Gross pay', 'Add your hourly rate in Settings'],
+      ['Paid hours (worked + PTO)', fmtH(sum.paid)],
+      ['PTO earned', fmtH(sum.pto)],
+      ['PTO used', fmtH(sum.ptoUsed)],
+      [thisYear ? 'PTO balance today' : 'PTO balance at year end', fmtHs(bal.balance)],
+    ]);
+    if (ben) html += card('Benefits', [
+      ['Average coverage', ben.counted ? pctStr(ben.avg) : '—'],
+      ['Weeks fully covered', `${ben.full} of ${ben.counted}`],
+      ben.hasCost ? ['Employer paid', fmtMoney(ben.employer)] : null,
+      ben.hasCost ? ['You paid', fmtMoney(ben.you)] : null,
+    ]);
+    html += card('Mileage & expenses', [
+      ['Miles', fmtMiles(sum.miles)],
+      ['Mileage', fmtMoney(sum.mileAmt)],
+      ['Expenses', fmtMoney(sum.expAmt)],
+      ['Total', fmtMoney(sum.reimb)],
+    ]);
+    html += card('Other', [
+      ['Holidays', String(sum.holList.length)],
+      ['Photos', String(photos)],
+    ]);
+    $('statsCards').innerHTML = html;
+    renderWeekChart(thisYear ? now : addDays(y1, -1), now);
+  }
+
+  /** Bar chart: hours per week for the 12 weeks ending at `endT`, with the overtime line. */
+  function renderWeekChart(endT, now) {
+    const lastW = startOfWeek(endT);
+    const data = [];
+    for (let i = 11; i >= 0; i--) {
+      const w = addDays(lastW, -7 * i);
+      data.push({ w, hrs: summarize(w, addDays(w, 7), now).total / HOUR });
+    }
+    const thr = Number(S().otWeekly) || 0;
+    const max = Math.max(thr * 1.15, ...data.map((d) => d.hrs), 1);
+    const top = Math.ceil(max / 10) * 10;
+    const pct = (v) => (v / top) * 100;
+    const fmt = (h) => fmtH(h * HOUR);
+    const lbl = (w) => fmtDate(w, { month: 'numeric', day: 'numeric' });
+    const bars = data.map((d, i) => `<div class="wc-col"><button type="button" class="wc-bar${d.w === startOfWeek(now) ? ' current' : ''}" style="height:${pct(d.hrs).toFixed(2)}%" data-tip="Week of ${esc(fmtDate(d.w, { month: 'short', day: 'numeric' }))}: ${fmt(d.hrs)}" aria-label="Week of ${esc(fmtDate(d.w, { month: 'long', day: 'numeric' }))}: ${fmt(d.hrs)} hours"></button><span class="wc-x">${i % 2 === (data.length - 1) % 2 ? esc(lbl(d.w)) : ''}</span></div>`).join('');
+    const grid = [0, 0.5, 1].map((f) => `<div class="wc-grid" style="bottom:${f * 100}%"><span>${Math.round(top * f)}</span></div>`).join('');
+    const ref = thr > 0 && thr <= top ? `<div class="wc-ref" style="bottom:${pct(thr)}%"><span>${thr} h</span></div>` : '';
+    $('weekChart').innerHTML = `<div class="wc-plot">${grid}${ref}<div class="wc-bars">${bars}</div><div class="wc-tip" id="wcTip" hidden></div></div>`;
+    $('weekChartTable').innerHTML = `<thead><tr><th>Week of</th><th>Hours</th></tr></thead><tbody>${data.map((d) => `<tr><td>${esc(fmtDate(d.w, { month: 'short', day: 'numeric', year: 'numeric' }))}</td><td>${fmt(d.hrs)}</td></tr>`).join('')}</tbody>`;
+  }
+  function showChartTip(bar) {
+    const tip = $('wcTip');
+    if (!tip) return;
+    if (!bar) { tip.hidden = true; return; }
+    const plot = bar.closest('.wc-plot').getBoundingClientRect(), r = bar.getBoundingClientRect();
+    tip.textContent = bar.dataset.tip;
+    tip.hidden = false;
+    const x = Math.min(Math.max(r.left + r.width / 2 - plot.left, 60), plot.width - 60);
+    tip.style.left = x + 'px';
+    tip.style.bottom = (plot.bottom - r.top + 6) + 'px';
+  }
+
   // ---------- Timesheet view ----------
   let sheetWeek = startOfWeek(Date.now());
   function renderSheet() {
@@ -484,7 +720,7 @@
       $('sheetBen').textContent = `Benefits ${pctStr(b.pct)} covered` + (b.pct < 1 ? ` (${fmtH(b.hrs)} of ${S().benefitsHours} h)` : ' ✓') +
         (ben.hasCost ? ` · employer ${fmtMoney(b.employer)}, you ${fmtMoney(b.you)}` : '');
     } else $('sheetBen').textContent = '';
-    $('sheetPtoLine').textContent = sum.ptoUsed ? `PTO used ${fmtH(sum.ptoUsed)}` : '';
+    $('sheetPtoLine').textContent = [sum.ptoUsed ? `PTO used ${fmtH(sum.ptoUsed)}` : '', sum.miles ? `${fmtMiles(sum.miles)} mi (${fmtMoney(sum.mileAmt)})` : '', sum.expAmt ? `Expenses ${fmtMoney(sum.expAmt)}` : ''].filter(Boolean).join('  ·  ');
     $('sheetPay').textContent = sum.pay != null ? `Gross pay ${fmtMoney(sum.pay)}  ·  ${sum.days} day${sum.days === 1 ? '' : 's'} worked` : `${sum.days} day${sum.days === 1 ? '' : 's'} worked`;
 
     const todayKey = dayKey(now);
@@ -493,9 +729,12 @@
       const d0 = addDays(from, i), d1 = addDays(from, i + 1);
       const rows = sum.rows.filter((r) => r.e.start >= d0 && r.e.start < d1);
       const dayTotal = rows.reduce((a, r) => a + r.dur, 0);
-      const ptoDay = sum.ptoList.filter((p) => p.day === dayKey(d0));
-      const cls = ['day', dayKey(d0) === todayKey ? 'today' : '', rows.length || ptoDay.length ? '' : 'empty-day'].join(' ');
-      html += `<div class="${cls}"><div class="day-head"><span>${esc(fmtDowLong(d0))}<span class="dt">${esc(fmtDate(d0, { month: 'short', day: 'numeric' }))}</span></span><span>${rows.length ? fmtH(dayTotal) : ''}<button class="add-day photo-day" data-photo-day="${dayKey(d0)}" aria-label="Add photo to this day"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg></button><button class="add-day" data-day="${d0}" aria-label="Add entry for this day"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></span></div>`;
+      const k = dayKey(d0);
+      const ptoDay = sum.ptoList.filter((p) => p.day === k);
+      const expDay = sum.expList.filter((x) => x.day === k);
+      const holDay = sum.holList.filter((x) => x.day === k);
+      const cls = ['day', k === todayKey ? 'today' : '', rows.length || ptoDay.length || expDay.length || holDay.length ? '' : 'empty-day'].join(' ');
+      html += `<div class="${cls}"><div class="day-head"><span>${esc(fmtDowLong(d0))}<span class="dt">${esc(fmtDate(d0, { month: 'short', day: 'numeric' }))}</span>${holDay.map((x) => `<button type="button" class="hol-tag" data-hol="${x.id}">${esc(x.name)}</button>`).join('')}</span><span>${rows.length ? fmtH(dayTotal) : ''}<button class="add-day photo-day" data-photo-day="${dayKey(d0)}" aria-label="Add photo to this day"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg></button><button class="add-day" data-day="${d0}" aria-label="Add entry for this day"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></span></div>`;
       for (const r of rows) {
         const e = r.e;
         const meta = [];
@@ -503,7 +742,18 @@
         if (r.ot > 0) meta.push(`${fmtH(r.ot)} overtime`);
         if (e.end != null && startOfDay(e.end) !== startOfDay(e.start)) meta.push(`ends ${fmtDate(e.end, { weekday: 'short' })}`);
         if (e.note) meta.push(esc(e.note));
-        html += `<button class="entry" data-id="${e.id}"><span class="times">${esc(fmtTime(e.start))} → ${e.end == null ? '<span class="live">on the clock</span>' : esc(fmtTime(e.end))}</span><span class="dur">${fmtH(r.dur)}</span>${meta.length ? `<span class="meta">${meta.join(' · ')}</span>` : ''}</button>`;
+        const warnH = Number(S().warnHours) || 0;
+        const tooLong = e.end == null && warnH > 0 && now - e.start > warnH * HOUR;
+        if (tooLong) meta.unshift('<span class="warn-text">Still clocked in — forgot to clock out?</span>');
+        const ub = undoBtn(e.id);
+        html += `<div class="entry${tooLong ? ' too-long' : ''}" role="button" tabindex="0" data-id="${e.id}"><span class="times">${esc(fmtTime(e.start))} → ${e.end == null ? '<span class="live">on the clock</span>' : esc(fmtTime(e.end))}</span><span class="dur">${fmtH(r.dur)}</span>${meta.length || ub ? `<span class="meta">${meta.join(' · ')}${ub}</span>` : ''}</div>`;
+      }
+      html += deletedGhosts(d0, d1).map((u) => ghostRow(u, 'div')).join('');
+      for (const x of expDay) {
+        const amt = x.kind === 'miles' ? x.miles * (Number(S().mileRate) || 0) : x.amount;
+        const meta = [x.vendor, x.note].filter(Boolean).map(esc);
+        if (x.photoId && PH.list.some((p) => p.id === x.photoId)) meta.push('receipt attached');
+        html += `<div class="entry exp-entry" role="button" tabindex="0" data-exp="${x.id}"><span class="times"><span class="tag">${x.kind === 'miles' ? 'MILES' : 'EXPENSE'}</span>${x.kind === 'miles' ? ` ${fmtMiles(x.miles)} mi` : ''}</span><span class="dur">${fmtMoney(amt)}</span>${meta.length ? `<span class="meta">${meta.join(' · ')}</span>` : ''}</div>`;
       }
       for (const p of ptoDay) {
         html += `<button class="entry pto-entry" data-pto="${p.id}"><span class="times"><span class="tag">PTO</span></span><span class="dur">${fmtH(p.ms)}</span>${p.note ? `<span class="meta">${esc(p.note)}</span>` : ''}</button>`;
@@ -643,11 +893,15 @@
     if (overlap) return err(`Overlaps with ${fmtDate(overlap.start, { month: 'short', day: 'numeric' })} ${fmtTime(overlap.start)} – ${overlap.end ? fmtTime(overlap.end) : 'now'}.`);
 
     if (editing === 'new') {
-      state.entries.push({ id: uid(), start, end, breakMs, breakStart: null, note });
+      const id = uid();
+      state.entries.push({ id, start, end, breakMs, breakStart: null, note, updated: Date.now() });
+      pushUndo(id, 'add', null);
       toast('Entry added');
     } else {
       const e = state.entries.find((x) => x.id === editing);
       const wasOnBreak = e.end == null && e.breakStart;
+      pushUndo(e.id, 'edit', e);
+      stamp(e);
       e.start = start; e.end = end; e.note = note;
       if (wasOnBreak && end == null) e.breakMs = Math.max(0, breakMs - (Date.now() - e.breakStart));
       else { e.breakMs = breakMs; e.breakStart = null; }
@@ -723,8 +977,8 @@
     ev.preventDefault();
     const r = readPto();
     if (r.error) { $('ptoErr').textContent = r.error; return; }
-    if (editingPto === 'new') state.pto.push({ id: uid(), day: r.day, ms: r.ms, note: r.note });
-    else Object.assign(state.pto.find((x) => x.id === editingPto), r);
+    if (editingPto === 'new') state.pto.push({ id: uid(), day: r.day, ms: r.ms, note: r.note, updated: Date.now() });
+    else stamp(Object.assign(state.pto.find((x) => x.id === editingPto), r));
     save();
     stopListening(); $('ptoDlg').close();
     toast(`PTO saved · balance ${fmtHs(ptoBalance(addDays(startOfDay(Date.now()), 1)).balance)}`);
@@ -733,16 +987,210 @@
   function deletePto() {
     if (!editingPto || editingPto === 'new' || !confirm('Delete this PTO entry?')) return;
     state.pto = state.pto.filter((x) => x.id !== editingPto);
+    tombstone(editingPto);
     save(); stopListening(); $('ptoDlg').close(); toast('PTO entry deleted'); render();
   }
   function deleteEdit() {
     if (!editing || editing === 'new') return;
     if (!confirm('Delete this entry?')) return;
+    const gone = state.entries.find((x) => x.id === editing);
+    if (gone) pushUndo(gone.id, 'del', gone);
     state.entries = state.entries.filter((x) => x.id !== editing);
+    tombstone(editing);
     save();
     closeEdit();
-    toast('Entry deleted');
+    toast('Entry deleted — you can undo it for 30 minutes');
     render();
+  }
+
+  // ---------- "Add" chooser ----------
+  let chooserDay = null;
+  function openChooser(day) {
+    chooserDay = day != null ? day : (currentView === 'sheet' && sheetWeek !== startOfWeek(Date.now()) ? sheetWeek : startOfDay(Date.now()));
+    $('addTitle').textContent = `Add to ${fmtDate(chooserDay, { weekday: 'long', month: 'short', day: 'numeric' })}`;
+    $('addDlg').showModal();
+  }
+  function chooserPick(kind) {
+    $('addDlg').close();
+    const d = chooserDay;
+    if (kind === 'time') openEdit(null, d);
+    else if (kind === 'pto') openPto(null, d);
+    else if (kind === 'miles' || kind === 'expense') openExp(null, d, kind);
+    else if (kind === 'holiday') openHol(null, d);
+    else if (kind === 'photo') pickPhotos(dayKey(d));
+  }
+
+  // ---------- Mileage & expenses ----------
+  let editingExp = null, expKind = 'miles', expPhotoId = '';
+  const XF = (n) => $('expForm').elements[n];
+  function parseMoney(txt) {
+    const t = window.TCParse.normalize(String(txt || '')).replace(/,/g, '');
+    let m = /(\d+)\s*dollars?(?:\s*(?:and)?\s*(\d{1,2})\s*(?:cents?)?)?/.exec(t);
+    if (m) return +m[1] + (m[2] ? +m[2] / 100 : 0);
+    m = /(\d+(?:\.\d{1,2})?)/.exec(t);
+    return m ? parseFloat(m[1]) : null;
+  }
+  function parseMiles(txt) {
+    const m = /(\d+(?:\.\d+)?)/.exec(window.TCParse.normalize(String(txt || '')).replace(/,/g, ''));
+    return m ? parseFloat(m[1]) : null;
+  }
+  function setExpKind(k) {
+    expKind = k;
+    document.querySelectorAll('#expSeg button').forEach((b) => b.classList.toggle('on', b.dataset.k === k));
+    $('expMilesFld').hidden = k !== 'miles';
+    $('expAmtFld').hidden = k !== 'expense';
+    $('expVendorLbl').textContent = k === 'miles' ? 'Trip (from / to)' : 'Where / what';
+    XF('vendor').placeholder = k === 'miles' ? 'Shop to Elm St job' : 'Home Depot, tile & grout';
+    updateExpPreview();
+  }
+  function openExp(id, day, kind, spoken) {
+    $('expErr').textContent = '';
+    expPhotoId = '';
+    if (id) {
+      const x = state.expenses.find((e) => e.id === id);
+      if (!x) return;
+      editingExp = id;
+      $('expTitle').textContent = x.kind === 'miles' ? 'Edit mileage' : 'Edit expense';
+      XF('date').value = inputDate(fromLocalInput(x.day));
+      XF('miles').value = x.miles ? String(x.miles) : '';
+      XF('amount').value = x.amount ? x.amount.toFixed(2) : '';
+      XF('vendor').value = x.vendor; XF('note').value = x.note;
+      expPhotoId = x.photoId;
+      setExpKind(x.kind);
+      $('expDelete').hidden = false;
+    } else {
+      editingExp = 'new';
+      $('expTitle').textContent = 'Add mileage or expense';
+      XF('date').value = inputDate(day != null ? day : startOfDay(Date.now()));
+      XF('miles').value = ''; XF('amount').value = ''; XF('vendor').value = ''; XF('note').value = '';
+      setExpKind(kind || 'miles');
+      $('expDelete').hidden = true;
+      if (spoken) {
+        const d = window.TCParse.parseDate(spoken);
+        if (d != null) XF('date').value = inputDate(d);
+        const norm = window.TCParse.normalize(spoken);
+        if (kind === 'miles') { const mm = /(\d+(?:\.\d+)?)\s*(?:miles?|mi)\b/.exec(norm); if (mm) XF('miles').value = mm[1]; }
+        else { const a = parseMoney(spoken); if (a != null) XF('amount').value = a.toFixed(2); }
+        const w = /\b(?:at|to|from|for)\s+(.+)$/i.exec(spoken);
+        if (w) XF('vendor').value = w[1].trim();
+      }
+    }
+    renderExpPhoto();
+    updateExpPreview();
+    $('expDlg').showModal();
+  }
+  function renderExpPhoto() {
+    const p = expPhotoId && PH.list.find((x) => x.id === expPhotoId);
+    $('expPhoto').innerHTML = p ? `<button type="button" class="thumb" data-photo="${p.id}"><img src="${photoUrl(p)}" alt="Receipt"></button>` : '';
+    $('expPhotoBtn').textContent = p ? 'Replace receipt photo' : 'Attach receipt photo';
+  }
+  function readExp() {
+    const dTxt = XF('date').value.trim();
+    const day = dTxt ? window.TCParse.parseDate(dTxt) : startOfDay(Date.now());
+    if (day == null) return { error: `Couldn’t understand the date “${dTxt}”.` };
+    const r = { day: dayKey(day), kind: expKind, vendor: XF('vendor').value.trim(), note: XF('note').value.trim(), miles: 0, amount: 0, photoId: expPhotoId };
+    if (expKind === 'miles') {
+      r.miles = parseMiles(XF('miles').value);
+      if (!(r.miles > 0)) return { error: 'Enter the miles driven (like 42 or 12.5).' };
+    } else {
+      r.amount = parseMoney(XF('amount').value);
+      if (!(r.amount > 0)) return { error: 'Enter the amount (like 85.20 or $85).' };
+    }
+    return r;
+  }
+  function updateExpPreview() {
+    const r = readExp(), el = $('expPreview');
+    const empty = expKind === 'miles' ? !XF('miles').value.trim() : !XF('amount').value.trim();
+    el.classList.toggle('bad', !!r.error && !empty);
+    if (r.error) { el.textContent = empty ? '' : r.error; return; }
+    const d = fmtDate(fromLocalInput(r.day), { weekday: 'short', month: 'short', day: 'numeric' });
+    const rate = Number(S().mileRate) || 0;
+    el.textContent = r.kind === 'miles' ? `${d} · ${fmtMiles(r.miles)} mi × ${fmtMoney(rate)} = ${fmtMoney(r.miles * rate)}` : `${d} · ${fmtMoney(r.amount)}${r.vendor ? ' · ' + r.vendor : ''}`;
+  }
+  async function saveExp(ev) {
+    ev.preventDefault();
+    const r = readExp();
+    if (r.error) { $('expErr').textContent = r.error; return; }
+    if (editingExp === 'new') state.expenses.push(Object.assign({ id: uid(), updated: Date.now() }, r));
+    else stamp(Object.assign(state.expenses.find((x) => x.id === editingExp), r));
+    // keep the receipt photo on the same day with a helpful caption
+    const p = r.photoId && PH.list.find((x) => x.id === r.photoId);
+    if (p) {
+      const cap = `Receipt${r.vendor ? ' · ' + r.vendor : ''} · ${fmtMoney(r.kind === 'miles' ? r.miles * (Number(S().mileRate) || 0) : r.amount)}`;
+      if (!p.caption || /^Receipt/.test(p.caption) || p.day !== r.day) { p.caption = cap; p.day = r.day; p.updated = Date.now(); try { await idbReq('readwrite', (st) => st.put(p)); } catch (e) { /* ignore */ } }
+    }
+    save();
+    stopListening(); $('expDlg').close();
+    toast(r.kind === 'miles' ? `${fmtMiles(r.miles)} miles saved` : `Expense ${fmtMoney(r.amount)} saved`);
+    render();
+  }
+  function deleteExp() {
+    if (!editingExp || editingExp === 'new' || !confirm('Delete this item?')) return;
+    state.expenses = state.expenses.filter((x) => x.id !== editingExp);
+    tombstone(editingExp);
+    save(); stopListening(); $('expDlg').close(); toast('Deleted'); render();
+  }
+
+  // ---------- Holidays (unpaid) ----------
+  let editingHol = null;
+  function nthWeekday(y, m, dow, n) { // n = 1..5, or -1 for last
+    if (n > 0) { const d = new Date(y, m, 1); d.setDate(1 + ((dow - d.getDay() + 7) % 7) + (n - 1) * 7); return d; }
+    const d = new Date(y, m + 1, 0); d.setDate(d.getDate() - ((d.getDay() - dow + 7) % 7)); return d;
+  }
+  function usHolidays(y) {
+    return [
+      [new Date(y, 0, 1), 'New Year’s Day'], [nthWeekday(y, 0, 1, 3), 'Martin Luther King Jr. Day'], [nthWeekday(y, 1, 1, 3), 'Presidents’ Day'],
+      [nthWeekday(y, 4, 1, -1), 'Memorial Day'], [new Date(y, 5, 19), 'Juneteenth'], [new Date(y, 6, 4), 'Independence Day'],
+      [nthWeekday(y, 8, 1, 1), 'Labor Day'], [nthWeekday(y, 9, 1, 2), 'Columbus Day'], [new Date(y, 10, 11), 'Veterans Day'],
+      [nthWeekday(y, 10, 4, 4), 'Thanksgiving'], [new Date(y, 11, 24), 'Christmas Eve'], [new Date(y, 11, 25), 'Christmas Day'], [new Date(y, 11, 31), 'New Year’s Eve'],
+    ].map(([d, name]) => ({ day: dayKey(d.getTime()), name }));
+  }
+  const usHolidayName = (k) => { const h = usHolidays(+k.slice(0, 4)).find((x) => x.day === k); return h ? h.name : ''; };
+  function openHol(id, day) {
+    $('holErr').textContent = '';
+    const HF = (n) => $('holForm').elements[n];
+    if (id) {
+      const x = state.holidays.find((h) => h.id === id);
+      if (!x) return;
+      editingHol = id;
+      HF('date').value = inputDate(fromLocalInput(x.day)); HF('name').value = x.name;
+      $('holDelete').hidden = false; $('holTitle').textContent = 'Edit holiday';
+    } else {
+      editingHol = 'new';
+      const d = day != null ? day : startOfDay(Date.now());
+      HF('date').value = inputDate(d); HF('name').value = usHolidayName(dayKey(d));
+      $('holDelete').hidden = true; $('holTitle').textContent = 'Mark a holiday';
+    }
+    const y = new Date(day != null ? day : Date.now()).getFullYear();
+    $('holAddAll').textContent = `Add all ${y} US holidays`;
+    $('holAddAll').dataset.year = y;
+    $('holDlg').showModal();
+  }
+  function saveHol(ev) {
+    ev.preventDefault();
+    const HF = (n) => $('holForm').elements[n];
+    const dTxt = HF('date').value.trim();
+    const day = dTxt ? window.TCParse.parseDate(dTxt) : null;
+    if (day == null) { $('holErr').textContent = 'Enter the date (like 12/25 or thursday).'; return; }
+    const k = dayKey(day);
+    const name = HF('name').value.trim() || usHolidayName(k) || 'Holiday';
+    if (editingHol === 'new') {
+      if (state.holidays.some((h) => h.day === k)) { $('holErr').textContent = 'That day is already marked as a holiday.'; return; }
+      state.holidays.push({ id: uid(), day: k, name, updated: Date.now() });
+    } else stamp(Object.assign(state.holidays.find((h) => h.id === editingHol), { day: k, name }));
+    save(); $('holDlg').close(); toast(`${name} marked`); render();
+  }
+  function addAllHolidays() {
+    const y = Number($('holAddAll').dataset.year) || new Date().getFullYear();
+    let n = 0;
+    for (const h of usHolidays(y)) if (!state.holidays.some((x) => x.day === h.day)) { state.holidays.push({ id: uid(), day: h.day, name: h.name, updated: Date.now() }); n++; }
+    save(); $('holDlg').close(); toast(n ? `Added ${n} holidays for ${y}` : `${y} holidays are already added`); render();
+  }
+  function deleteHol() {
+    if (!editingHol || editingHol === 'new' || !confirm('Remove this holiday?')) return;
+    state.holidays = state.holidays.filter((x) => x.id !== editingHol);
+    tombstone(editingHol);
+    save(); $('holDlg').close(); toast('Holiday removed'); render();
   }
 
   // ---------- Reports ----------
@@ -798,7 +1246,8 @@
     const out = [];
     if (mode === 'day') {
       for (let d = from; d < to; d = addDays(d, 1)) {
-        out.push({ label: `${fmtDow(d)} ${fmtDate(d, { month: 'short', day: 'numeric' })}`, sum: summarize(d, addDays(d, 1), now) });
+        const hol = state.holidays.find((x) => x.day === dayKey(d));
+        out.push({ label: `${fmtDow(d)} ${fmtDate(d, { month: 'short', day: 'numeric' })}${hol ? ` (${hol.name})` : ''}`, sum: summarize(d, addDays(d, 1), now) });
       }
     } else if (mode === 'week') {
       for (let w = startOfWeek(from); w < to; w = addDays(w, 7)) {
@@ -831,6 +1280,10 @@
     $('repPtoUsed').textContent = fmtH(sum.ptoUsed);
     $('repPtoBal').textContent = fmtHs(ptoBalance(Math.min(to, addDays(startOfDay(now), 1)), now).balance);
     $('repPaid').textContent = fmtH(sum.paid);
+    $('repExpRow').hidden = !(sum.miles || sum.expAmt);
+    $('repMiles').textContent = fmtMiles(sum.miles);
+    $('repMileAmt').textContent = fmtMoney(sum.mileAmt);
+    $('repExpAmt').textContent = fmtMoney(sum.expAmt);
 
     const { mode, out } = buckets(from, to, now);
     const showPay = sum.pay != null;
@@ -915,23 +1368,28 @@
     return { blob, w, h };
   }
   let photoTargetDay = null;
-  function pickPhotos(k) {
+  let photoCallback = null;
+  function pickPhotos(k, cb) {
     photoTargetDay = k;
+    photoCallback = cb || null;
     $('photoInput').click();
   }
   async function addPhotos(files, k) {
     if (!PH.db) { toast('Photo storage is not available in this browser.'); return; }
     let n = 0;
+    const added = [];
     for (const f of files) {
       try {
         const { blob, w, h } = await resizeImage(f);
-        const rec = { id: uid(), day: k, blob, w, h, caption: '', created: Date.now() };
+        const rec = { id: uid(), day: k, blob, w, h, caption: '', created: Date.now(), updated: Date.now() };
         await idbReq('readwrite', (st) => st.put(rec));
-        PH.list.push(rec); n++;
+        PH.list.push(rec); added.push(rec); n++;
+        scheduleSync();
       } catch (e) { toast(`Couldn’t read ${f.name || 'that photo'}.`); }
     }
     if (n) toast(`${n} photo${n === 1 ? '' : 's'} added to ${fmtDate(fromLocalInput(k), { weekday: 'short', month: 'short', day: 'numeric' })}`);
     render();
+    return added;
   }
   let viewingPhoto = null;
   function openPhoto(id) {
@@ -948,7 +1406,7 @@
     const p = viewingPhoto;
     if (p) {
       const cap = $('photoCaption').value.trim();
-      if (cap !== (p.caption || '')) { p.caption = cap; try { await idbReq('readwrite', (st) => st.put(p)); } catch (e) { toast('Could not save caption.'); } }
+      if (cap !== (p.caption || '')) { p.caption = cap; p.updated = Date.now(); scheduleSync(); try { await idbReq('readwrite', (st) => st.put(p)); } catch (e) { toast('Could not save caption.'); } }
     }
     viewingPhoto = null;
     $('photoDlg').close();
@@ -959,6 +1417,7 @@
     if (!p || !confirm('Delete this photo?')) return;
     try { await idbReq('readwrite', (st) => st.delete(p.id)); } catch (e) { toast('Could not delete photo.'); return; }
     PH.list = PH.list.filter((x) => x.id !== p.id);
+    tombstone(p.id); save();
     if (PH.urls.has(p.id)) { URL.revokeObjectURL(PH.urls.get(p.id)); PH.urls.delete(p.id); }
     viewingPhoto = null;
     $('photoDlg').close();
@@ -968,7 +1427,240 @@
   const blobToDataURL = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
   async function dataURLToBlob(u) { return (await fetch(u)).blob(); }
 
+  // ---------- Google Drive sync ----------
+  // Offline-first: everything saves on the device immediately. When signed in and online, the data
+  // (settings, punches, PTO, mileage, holidays) is merged with "Watch Dog/watchdog-data.json" in the
+  // user's Drive, and photos go to "Watch Dog/Photos". Scope is drive.file: the app only sees files it made.
+  const DRIVE = 'https://www.googleapis.com/drive/v3';
+  const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+  const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  const DATA_NAME = 'watchdog-data.json';
+  const FOLDER = 'application/vnd.google-apps.folder';
+  const G = { busy: false, again: false, timer: null, status: 'off', msg: '' };
+  const clientId = () => ((window.WATCHDOG_CONFIG || {}).googleClientId || '').trim();
+  const gMeta = () => state.meta.google || null;
+  const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
+  function getToken() {
+    try { const t = JSON.parse(localStorage.getItem('watchdog.gtoken') || 'null'); if (t && t.exp > Date.now() + 60000) return t.token; } catch (e) { /* ignore */ }
+    return null;
+  }
+  function setToken(token, secs) { try { localStorage.setItem('watchdog.gtoken', JSON.stringify({ token, exp: Date.now() + (secs - 60) * 1000 })); } catch (e) { /* ignore */ } }
+  function clearToken() { try { localStorage.removeItem('watchdog.gtoken'); } catch (e) { /* ignore */ } }
+
+  /** Send the user to Google's sign-in page; Google sends them back here with a token. */
+  function signIn() {
+    if (!clientId()) { toast('Google sign-in isn’t set up yet (see README).'); return; }
+    if (!navigator.onLine) { toast('Connect to the internet to sign in.'); return; }
+    const nonce = uid();
+    try { localStorage.setItem('watchdog.gstate', nonce); } catch (e) { /* ignore */ }
+    const p = new URLSearchParams({ client_id: clientId(), redirect_uri: redirectUri(), response_type: 'token', scope: SCOPE, include_granted_scopes: 'true', state: nonce });
+    const m = gMeta();
+    if (m && m.email) p.set('login_hint', m.email); else p.set('prompt', 'consent select_account');
+    location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + p.toString();
+  }
+  /** Pick up the token Google put in the URL after sign-in. Returns true if it handled one. */
+  function handleAuthRedirect() {
+    if (!/access_token=|error=/.test(location.hash)) return false;
+    const p = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(null, '', location.pathname + location.search);
+    let expected = null;
+    try { expected = localStorage.getItem('watchdog.gstate'); localStorage.removeItem('watchdog.gstate'); } catch (e) { /* ignore */ }
+    if (p.get('error')) { toast(p.get('error') === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in failed.'); return true; }
+    if (!expected || p.get('state') !== expected) { toast('Sign-in response didn’t match — please try again.'); return true; }
+    setToken(p.get('access_token'), Number(p.get('expires_in')) || 3600);
+    state.meta.google = Object.assign({}, gMeta() || {}, { on: true });
+    save({ noSync: true });
+    syncNow(true);
+    return true;
+  }
+  function signOut() {
+    if (!confirm('Stop syncing with Google Drive? Your data stays on this phone and in your Drive.')) return;
+    const t = getToken();
+    if (t) fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(t), { method: 'POST' }).catch(() => {});
+    clearToken();
+    state.meta.google = null;
+    save({ noSync: true });
+    setSyncStatus('off');
+    render();
+  }
+
+  async function gfetch(url, opts) {
+    const token = getToken();
+    if (!token) throw Object.assign(new Error('auth'), { auth: true });
+    const res = await fetch(url, Object.assign({}, opts, { headers: Object.assign({ Authorization: 'Bearer ' + token }, (opts && opts.headers) || {}) }));
+    if (res.status === 401 || res.status === 403 && /insufficient|auth/i.test(await res.clone().text())) { clearToken(); throw Object.assign(new Error('auth'), { auth: true }); }
+    if (!res.ok) throw new Error(`Drive error ${res.status}`);
+    return res;
+  }
+  const q = (s) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  async function findFile(name, parent, mime) {
+    let query = `name='${q(name)}' and trashed=false`;
+    if (parent) query += ` and '${parent}' in parents`;
+    if (mime) query += ` and mimeType='${mime}'`;
+    const res = await gfetch(`${DRIVE}/files?q=${encodeURIComponent(query)}&fields=files(id,name)&spaces=drive&pageSize=10`);
+    const j = await res.json();
+    return j.files && j.files[0] ? j.files[0].id : null;
+  }
+  async function createFolder(name, parent) {
+    const res = await gfetch(`${DRIVE}/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, parents: parent ? [parent] : undefined }) });
+    return (await res.json()).id;
+  }
+  async function stillThere(id) {
+    if (!id) return false;
+    try { const r = await gfetch(`${DRIVE}/files/${id}?fields=id,trashed`); const j = await r.json(); return !j.trashed; } catch (e) { if (e.auth) throw e; return false; }
+  }
+  async function multipartUpload(meta, blob, fileId) {
+    const boundary = 'wd' + uid();
+    const body = new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`, blob, `\r\n--${boundary}--`]);
+    const url = fileId ? `${UPLOAD}/files/${fileId}?uploadType=multipart&fields=id` : `${UPLOAD}/files?uploadType=multipart&fields=id`;
+    const res = await gfetch(url, { method: fileId ? 'PATCH' : 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body });
+    return (await res.json()).id;
+  }
+
+  /** Merge two lists of records by id: newer `updated` wins; deleted ids are dropped. */
+  function mergeList(local, remote, deleted, norm) {
+    const map = new Map(local.map((r) => [r.id, r]));
+    for (const raw of remote || []) {
+      const r = norm(raw);
+      if (!r) continue;
+      const mine = map.get(r.id);
+      if (!mine || (r.updated || 0) > (mine.updated || 0)) map.set(r.id, r);
+    }
+    return [...map.values()].filter((r) => !(deleted[r.id] && deleted[r.id] >= (r.updated || 0)));
+  }
+
+  function setSyncStatus(status, msg) {
+    G.status = status; G.msg = msg || '';
+    const b = $('syncBtn');
+    if (!b) return;
+    b.hidden = !clientId() || !gMeta();
+    b.className = 'sync-btn ' + status;
+    const m = gMeta();
+    const title = {
+      ok: `Synced to Google Drive${m && m.lastSync ? ' · ' + new Date(m.lastSync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}`,
+      syncing: 'Syncing…', needs: 'Tap to sync with Google Drive', offline: 'Offline — will sync when you’re back online', error: 'Sync problem — tap to retry',
+    }[status] || '';
+    b.title = title; b.setAttribute('aria-label', title);
+    if (currentView === 'settings') renderDriveCard();
+  }
+  function scheduleSync() {
+    if (!clientId() || !gMeta()) return;
+    clearTimeout(G.timer);
+    G.timer = setTimeout(() => syncNow(false), 2500);
+  }
+
+  /** Sync with Drive. interactive=true means the user tapped, so we may send them to sign in. */
+  async function syncNow(interactive) {
+    if (!clientId() || !gMeta()) { setSyncStatus('off'); return; }
+    if (!navigator.onLine) { setSyncStatus('offline'); if (interactive) toast('You’re offline. Your hours are saved on this phone and will sync later.'); return; }
+    if (!getToken()) { if (interactive) signIn(); else setSyncStatus('needs'); return; }
+    if (G.busy) { G.again = true; return; }
+    G.busy = true;
+    setSyncStatus('syncing');
+    try {
+      const m = Object.assign({}, gMeta());
+      if (!m.email) {
+        try { const a = await (await gfetch(`${DRIVE}/about?fields=user(emailAddress,displayName)`)).json(); m.email = a.user && a.user.emailAddress; m.name = a.user && a.user.displayName; } catch (e) { if (e.auth) throw e; }
+      }
+      if (!(await stillThere(m.folderId))) m.folderId = (await findFile('Watch Dog', null, FOLDER)) || (await createFolder('Watch Dog'));
+      if (!(await stillThere(m.photosId))) m.photosId = (await findFile('Photos', m.folderId, FOLDER)) || (await createFolder('Photos', m.folderId));
+      if (!(await stillThere(m.fileId))) m.fileId = await findFile(DATA_NAME, m.folderId);
+
+      // 1) pull and merge
+      let remote = null;
+      if (m.fileId) { try { remote = await (await gfetch(`${DRIVE}/files/${m.fileId}?alt=media`)).json(); } catch (e) { if (e.auth) throw e; remote = null; } }
+      if (remote && typeof remote === 'object') {
+        const del = Object.assign({}, remote.deleted || {});
+        for (const [id, t] of Object.entries(state.deleted)) del[id] = Math.max(del[id] || 0, t);
+        state.deleted = del;
+        state.entries = mergeList(state.entries, remote.entries, del, (e) => (validEntry(e) ? normEntry(e) : null));
+        state.pto = mergeList(state.pto, remote.pto, del, normPto);
+        state.expenses = mergeList(state.expenses, remote.expenses, del, normExp);
+        state.holidays = mergeList(state.holidays, remote.holidays, del, normHol);
+        if ((remote.settingsUpdated || 0) > (state.meta.settingsUpdated || 0)) {
+          state.settings = Object.assign({}, DEFAULT_SETTINGS, remote.settings || {});
+          state.meta.settingsUpdated = remote.settingsUpdated;
+        }
+        // two devices both clocked in: keep the most recent open shift open
+        const open = state.entries.filter((e) => e.end == null).sort((a, b) => b.start - a.start);
+        for (const e of open.slice(1)) e.end = Math.min(Date.now(), open[0].start);
+      }
+
+      // 2) photos: download new ones, upload ours, drop deleted ones
+      const remotePhotos = (remote && Array.isArray(remote.photos)) ? remote.photos : [];
+      for (const rp of remotePhotos) {
+        if (state.deleted[rp.id]) { if (rp.driveId) gfetch(`${DRIVE}/files/${rp.driveId}`, { method: 'DELETE' }).catch(() => {}); continue; }
+        const mine = PH.list.find((p) => p.id === rp.id);
+        if (!mine && rp.driveId && PH.db) {
+          try {
+            const blob = await (await gfetch(`${DRIVE}/files/${rp.driveId}?alt=media`)).blob();
+            const rec = { id: rp.id, day: rp.day, w: rp.w, h: rp.h, caption: rp.caption || '', created: rp.created || Date.now(), updated: rp.updated || 0, driveId: rp.driveId, blob };
+            await idbReq('readwrite', (st) => st.put(rec)); PH.list.push(rec);
+          } catch (e) { if (e.auth) throw e; }
+        } else if (mine && (rp.updated || 0) > (mine.updated || 0)) {
+          Object.assign(mine, { caption: rp.caption || '', day: rp.day, updated: rp.updated, driveId: mine.driveId || rp.driveId });
+          await idbReq('readwrite', (st) => st.put(mine)).catch(() => {});
+        }
+      }
+      for (const p of PH.list) {
+        if (p.driveId) continue;
+        try {
+          p.driveId = await multipartUpload({ name: `${p.day} ${p.caption ? p.caption.replace(/[\\/:*?"<>|]/g, '').slice(0, 60) : p.id}.jpg`, parents: [m.photosId], appProperties: { watchdogId: p.id } }, p.blob);
+          await idbReq('readwrite', (st) => st.put(p)).catch(() => {});
+        } catch (e) { if (e.auth) throw e; }
+      }
+
+      // 3) push the merged data back
+      const yearAgo = Date.now() - 366 * DAY;
+      for (const [id, t] of Object.entries(state.deleted)) if (t < yearAgo) delete state.deleted[id];
+      const data = {
+        app: 'watchdog', version: 1, savedAt: new Date().toISOString(),
+        settings: state.settings, settingsUpdated: state.meta.settingsUpdated || 0,
+        entries: state.entries, pto: state.pto, expenses: state.expenses, holidays: state.holidays, deleted: state.deleted,
+        photos: PH.list.filter((p) => p.driveId).map((p) => ({ id: p.id, day: p.day, w: p.w, h: p.h, caption: p.caption, created: p.created, updated: p.updated || 0, driveId: p.driveId })),
+      };
+      const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+      m.fileId = await multipartUpload(m.fileId ? {} : { name: DATA_NAME, parents: [m.folderId] }, blob, m.fileId);
+      m.lastSync = Date.now();
+      state.meta.google = Object.assign({}, m, { on: true });
+      save({ noSync: true });
+      setSyncStatus('ok');
+      if (interactive) toast('Synced with Google Drive');
+      render();
+    } catch (e) {
+      if (e.auth) { setSyncStatus('needs'); if (interactive) toast('Your Google sign-in expired — tap the sync icon to sign in again.'); }
+      else { setSyncStatus('error', e.message); if (interactive) toast('Couldn’t sync with Google Drive right now. Your data is safe on this phone.'); }
+    } finally {
+      G.busy = false;
+      if (G.again) { G.again = false; scheduleSync(); }
+    }
+  }
+  function renderDriveCard() {
+    const el = $('driveCard');
+    if (!el) return;
+    if (!clientId()) { el.innerHTML = '<h2>Google Drive</h2><p class="hint">Google Drive sync isn’t set up for this copy of the app yet. See the README for the one-time setup.</p>'; return; }
+    const m = gMeta();
+    if (!m) {
+      el.innerHTML = `<h2>Google Drive</h2><p class="hint">Sign in to save your punches, settings and photos to a <b>Watch Dog</b> folder in your Google Drive. The app keeps working offline and syncs when you’re back online. Watch Dog can only see files it creates.</p>
+        <button type="button" class="gbtn" data-gsignin>${GOOGLE_G}<span>Sign in with Google</span></button>`;
+      return;
+    }
+    const when = m.lastSync ? new Date(m.lastSync).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'not yet';
+    const st = { ok: 'Up to date', syncing: 'Syncing…', needs: 'Sign-in expired — tap Sync now', offline: 'Offline — will sync later', error: 'Last sync failed — tap Sync now' }[G.status] || '';
+    el.innerHTML = `<h2>Google Drive</h2>
+      <p class="kvline">${m.email ? `Signed in as <b>${esc(m.email)}</b>` : 'Signed in'}</p>
+      <p class="hint">Last synced: ${esc(when)}${st ? ' · ' + esc(st) : ''}</p>
+      <div class="row-actions">
+        <button type="button" class="btn primary" data-gsync>Sync now</button>
+        ${m.folderId ? `<a class="btn" href="https://drive.google.com/drive/folders/${esc(m.folderId)}" target="_blank" rel="noopener">Open folder</a>` : ''}
+        <button type="button" class="btn" data-gsignout>Sign out</button>
+      </div>`;
+  }
+  const GOOGLE_G = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
+
   // ---------- PDF ----------
+  let logoImg = null;
+  function preloadLogo() { logoImg = new Image(); logoImg.src = 'img/logo-pdf.jpg'; }
   function fileStamp(from, to) { return from === addDays(to, -1) ? dayKey(from) : `${dayKey(from)}_to_${dayKey(addDays(to, -1))}`; }
 
   function buildPdf(from, to, label, opts) {
@@ -990,10 +1682,13 @@
     doc.text('Timesheet', M, 44);
     doc.setFontSize(12); doc.setFont('helvetica', 'normal'); doc.setTextColor(80);
     doc.text(label, M, 62);
+    if (logoImg && logoImg.complete && logoImg.naturalWidth) {
+      try { doc.addImage(logoImg, 'JPEG', W - M - 86, 16, 86, 86 * logoImg.naturalHeight / logoImg.naturalWidth); } catch (e) { /* no logo */ }
+    }
     doc.setFontSize(9); doc.setTextColor(120);
-    doc.text(`Generated ${new Date(now).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`, W - M, 44, { align: 'right' });
+    doc.text(`Generated ${new Date(now).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`, M, 76);
 
-    let y = 84;
+    let y = 96;
     const info = [];
     if (s.name) info.push(['Name', s.name]);
     if (s.employer) info.push(['Employer', s.employer]);
@@ -1016,6 +1711,7 @@
       ['Unpaid breaks', `${fmtHM(sum.brk)}  (${fmtDec(sum.brk)} h)`, showPay ? 'Gross pay' : 'Overtime rule', showPay ? fmtMoney(sum.pay) : otRuleText()],
     ];
     const bal = ptoBalance(Math.min(to, addDays(startOfDay(now), 1)), now);
+    if (sum.expList.length) summaryBody.push(['Mileage', `${fmtMiles(sum.miles)} mi  (${fmtMoney(sum.mileAmt)} at ${fmtMoney(Number(s.mileRate) || 0)}/mi)`, 'Expenses', `${fmtMoney(sum.expAmt)}  · total ${fmtMoney(sum.reimb)}`]);
     summaryBody.push(['PTO used', `${fmtHM(sum.ptoUsed)}  (${fmtDec(sum.ptoUsed)} h)`, `PTO balance${to > now ? ' (today)' : ''}`, `${fmtHs(bal.balance)}  (${(bal.balance / HOUR).toFixed(2)} h)`]);
     const ben = benefitWeeks(from, to, now);
     if (ben) summaryBody.push(['Benefits covered', ben.counted ? `${pctStr(ben.avg)} avg (${ben.full} of ${ben.counted} wk full)` : '—', ben.hasCost ? 'Employer / you' : 'Full coverage at', ben.hasCost ? `${fmtMoney(ben.employer)} / ${fmtMoney(ben.you)}` : `${s.benefitsHours} h/week`]);
@@ -1079,6 +1775,37 @@
       doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(110);
       const lines = doc.splitTextToSize(benefitRuleText(), W - 2 * M);
       doc.text(lines, M, y); y += lines.length * 10 + 14;
+    }
+
+    // Mileage & expenses
+    if (sum.expList.length) {
+      sectionTitle('Mileage & expenses');
+      const rate = Number(s.mileRate) || 0;
+      doc.autoTable({
+        startY: y, margin: { left: M, right: M }, head: [['Date', 'Type', 'Details', 'Miles', 'Amount']],
+        body: sum.expList.map((x) => {
+          const t = fromLocalInput(x.day);
+          return [fmtDate(t, { month: '2-digit', day: '2-digit', year: 'numeric' }) + ' ' + fmtDow(t), x.kind === 'miles' ? 'Mileage' : 'Expense',
+            [x.vendor, x.note].filter(Boolean).join(' — '), x.kind === 'miles' ? fmtMiles(x.miles) : '', fmtMoney(x.kind === 'miles' ? x.miles * rate : x.amount)];
+        }),
+        foot: [['Total', '', `Mileage ${fmtMoney(sum.mileAmt)} + expenses ${fmtMoney(sum.expAmt)}`, fmtMiles(sum.miles), fmtMoney(sum.reimb)]],
+        headStyles: headStyle, footStyles: { fillColor: [253, 243, 215], textColor: 20, fontStyle: 'bold' },
+        styles: { fontSize: 8.5, cellPadding: 4 }, columnStyles: { 2: { cellWidth: 230 } },
+        didParseCell: (d) => { if (d.column.index >= 3) d.cell.styles.halign = 'right'; },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+      });
+      y = doc.lastAutoTable.finalY + 20;
+    }
+
+    // Holidays
+    if (sum.holList.length) {
+      sectionTitle('Holidays (unpaid)');
+      doc.autoTable({
+        startY: y, margin: { left: M, right: M }, head: [['Date', 'Day', 'Holiday']],
+        body: sum.holList.map((x) => { const t = fromLocalInput(x.day); return [fmtDate(t, { month: '2-digit', day: '2-digit', year: 'numeric' }), fmtDow(t), x.name]; }),
+        headStyles: headStyle, styles: { fontSize: 8.5, cellPadding: 4 }, alternateRowStyles: { fillColor: [248, 250, 252] },
+      });
+      y = doc.lastAutoTable.finalY + 20;
     }
 
     // PTO used
@@ -1232,6 +1959,16 @@
       lines.push([p.day, fmtDow(fromLocalInput(p.day)), 'PTO', '', '', '', '', '', '', fmtDec(p.ms), p.note || ''].map(q).join(','));
     }
     lines.push(['Total', '', '', '', Math.round(sum.brk / MIN), fmtHM(sum.total), fmtDec(sum.total), fmtDec(sum.ot), fmtDec(sum.pto), fmtDec(sum.ptoUsed), ''].map(q).join(','));
+    if (sum.expList.length) {
+      const rate = Number(S().mileRate) || 0;
+      lines.push('', ['Date', 'Day', 'Type', 'Details', 'Miles', 'Amount'].map(q).join(','));
+      for (const x of sum.expList) lines.push([x.day, fmtDow(fromLocalInput(x.day)), x.kind === 'miles' ? 'Mileage' : 'Expense', [x.vendor, x.note].filter(Boolean).join(' - '), x.kind === 'miles' ? x.miles : '', (x.kind === 'miles' ? x.miles * rate : x.amount).toFixed(2)].map(q).join(','));
+      lines.push(['Total', '', '', '', sum.miles, sum.reimb.toFixed(2)].map(q).join(','));
+    }
+    if (sum.holList.length) {
+      lines.push('', ['Date', 'Day', 'Holiday (unpaid)'].map(q).join(','));
+      for (const x of sum.holList) lines.push([x.day, fmtDow(fromLocalInput(x.day)), x.name].map(q).join(','));
+    }
     saveFile(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }), `Timesheet_${fileStamp(from, to)}.csv`, 'text/csv');
   }
 
@@ -1264,12 +2001,14 @@
 
   // ---------- Settings ----------
   function renderSettings() {
+    renderDriveCard();
     const f = $('settingsForm');
     const s = S();
     for (const k of Object.keys(DEFAULT_SETTINGS)) {
       const el = f.elements[k];
       if (el && document.activeElement !== el) el.value = String(s[k]);
     }
+    $('aboutVer').textContent = `Watch Dog version ${APP_VERSION} · updated ${APP_UPDATED}`;
     $('lastBackup').textContent = state.meta.lastBackup
       ? `Last backup: ${new Date(state.meta.lastBackup).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`
       : 'No backup downloaded yet.';
@@ -1286,6 +2025,7 @@
     if (typeof def === 'number') { v = Number(v); if (!Number.isFinite(v) || v < 0) v = def; }
     if (typeof def === 'boolean') v = v === 'true';
     state.settings[el.name] = v;
+    state.meta.settingsUpdated = Date.now();
     if (el.name === 'weekStart') sheetWeek = startOfWeek(sheetWeek + 3 * DAY);
     save();
     $('savedHint').textContent = 'Saved ✓';
@@ -1295,9 +2035,9 @@
 
   async function backup() {
     let photos = [];
-    try { photos = await Promise.all(PH.list.map(async (p) => ({ id: p.id, day: p.day, w: p.w, h: p.h, caption: p.caption, created: p.created, data: await blobToDataURL(p.blob) }))); }
+    try { photos = await Promise.all(PH.list.map(async (p) => ({ id: p.id, day: p.day, w: p.w, h: p.h, caption: p.caption, created: p.created, updated: p.updated || 0, data: await blobToDataURL(p.blob) }))); }
     catch (e) { toast('Some photos could not be added to the backup.'); }
-    const data = { app: 'timeclock', version: 2, exportedAt: new Date().toISOString(), settings: state.settings, entries: state.entries, pto: state.pto, photos };
+    const data = { app: 'timeclock', version: 2, exportedAt: new Date().toISOString(), settings: state.settings, entries: state.entries, pto: state.pto, expenses: state.expenses, holidays: state.holidays, photos };
     state.meta.lastBackup = Date.now();
     save();
     saveFile(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `TimeClock_backup_${dayKey(Date.now())}.json`, 'application/json');
@@ -1314,6 +2054,8 @@
       if (!confirm(`Restore ${entries.length} entries${photos ? ` and ${photos.length} photos` : ''} from this backup? This replaces the ${state.entries.length} entries${photos ? ` and ${PH.list.length} photos` : ''} currently on this device.`)) return;
       state.entries = entries;
       state.pto = (Array.isArray(data.pto) ? data.pto : []).map(normPto).filter(Boolean);
+      state.expenses = (Array.isArray(data.expenses) ? data.expenses : []).map(normExp).filter(Boolean);
+      state.holidays = (Array.isArray(data.holidays) ? data.holidays : []).map(normHol).filter(Boolean);
       state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings || {});
       save();
       if (photos && PH.db) {
@@ -1329,10 +2071,23 @@
     };
     r.readAsText(file);
   }
+  async function checkForUpdate() {
+    if (!navigator.onLine) { toast('You’re offline. Connect to the internet to check for updates.'); return; }
+    try {
+      const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+      if (!reg) { toast('Updates are checked automatically when the app is opened.'); return; }
+      await reg.update();
+      if (reg.installing || reg.waiting) {
+        toast('Update found — reloading…');
+        navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+        setTimeout(() => location.reload(), 4000);
+      } else toast(`You have the latest version (${APP_VERSION}).`);
+    } catch (e) { toast('Couldn’t check for updates right now.'); }
+  }
   function wipe() {
     if (!confirm('Erase ALL time entries and settings from this device? This cannot be undone.')) return;
     if (prompt('Type ERASE to confirm') !== 'ERASE') return;
-    state = { entries: [], pto: [], settings: Object.assign({}, DEFAULT_SETTINGS), meta: {} };
+    state = { entries: [], pto: [], expenses: [], holidays: [], deleted: {}, undo: [], settings: Object.assign({}, DEFAULT_SETTINGS), meta: {} };
     save();
     if (PH.db) idbReq('readwrite', (st) => st.clear()).catch(() => {});
     PH.list = [];
@@ -1345,6 +2100,9 @@
     document.querySelectorAll('.tabbar button').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
     $('punchBtn').addEventListener('click', punch);
     $('breakBtn').addEventListener('click', toggleBreak);
+    const MIC_SVG = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+    document.querySelectorAll('.mic:empty').forEach((b) => { b.innerHTML = MIC_SVG; });
+    document.querySelectorAll('.gbtn').forEach((b) => { if (!b.querySelector('svg')) b.insertAdjacentHTML('afterbegin', GOOGLE_G); });
     if (!SR) document.body.classList.add('no-sr');
     $('voiceCmdBtn').hidden = !SR;
     $('voiceCmdBtn').addEventListener('click', () => {
@@ -1353,11 +2111,20 @@
       if (b.classList.contains('listening')) toast('Listening…');
     });
     document.addEventListener('click', (ev) => { const m = ev.target.closest('.mic'); if (m) { ev.preventDefault(); micForField(m); } });
+    document.addEventListener('click', (ev) => {
+      const u = ev.target.closest('.undo-btn');
+      if (u) { ev.stopPropagation(); ev.preventDefault(); doUndo(u.dataset.undo); }
+    }, true);
     $('todayList').addEventListener('click', (ev) => { const li = ev.target.closest('li[data-id]'); if (li) openEdit(li.dataset.id); });
+    $('sheetDays').addEventListener('keydown', (ev) => {
+      if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('.entry[role=button]')) { ev.preventDefault(); ev.target.click(); }
+    });
+    $('warnOut').addEventListener('click', () => { if (clockOut()) { vibrate(); render(); } });
+    $('warnFix').addEventListener('click', () => { const o = openEntry(); if (o) { openEdit(o.id); setTimeout(() => F('end').focus(), 60); } });
     let noteT;
     $('shiftNote').addEventListener('input', (ev) => {
       clearTimeout(noteT);
-      noteT = setTimeout(() => { const o = openEntry(); if (o) { o.note = ev.target.value.trim(); save(); } }, 400);
+      noteT = setTimeout(() => { const o = openEntry(); if (o) { o.note = ev.target.value.trim(); stamp(o); save(); } }, 400);
     });
 
     $('weekPrev').addEventListener('click', () => { sheetWeek = startOfWeek(addDays(sheetWeek, -7) + 3 * DAY); renderSheet(); });
@@ -1366,7 +2133,7 @@
     // photos
     document.addEventListener('click', (ev) => { const t = ev.target.closest('.thumb[data-photo]'); if (t) openPhoto(t.dataset.photo); });
     $('clockPhotoBtn').addEventListener('click', () => pickPhotos(dayKey(Date.now())));
-    $('photoInput').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length && photoTargetDay) addPhotos(fs, photoTargetDay); });
+    $('photoInput').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length && photoTargetDay) addPhotos(fs, photoTargetDay).then((recs) => { const cb = photoCallback; photoCallback = null; if (cb && recs && recs.length) cb(recs); }); });
     $('photoClose').addEventListener('click', closePhoto);
     $('photoDelete').addEventListener('click', deletePhoto);
     $('photoDlg').addEventListener('cancel', (e) => { e.preventDefault(); closePhoto(); });
@@ -1386,12 +2153,28 @@
       const ph = ev.target.closest('[data-photo-day]');
       if (ph) { pickPhotos(ph.dataset.photoDay); return; }
       const a = ev.target.closest('.add-day');
-      if (a) { openEdit(null, Number(a.dataset.day)); return; }
+      if (a) { openChooser(Number(a.dataset.day)); return; }
+      const hl = ev.target.closest('[data-hol]'); if (hl) { openHol(hl.dataset.hol); return; }
+      const ex = ev.target.closest('[data-exp]'); if (ex) { openExp(ex.dataset.exp); return; }
       const pt = ev.target.closest('[data-pto]'); if (pt) { openPto(pt.dataset.pto); return; }
       const b = ev.target.closest('.entry'); if (b) openEdit(b.dataset.id);
     });
-    $('addEntryBtn').addEventListener('click', () => openEdit(null));
-    $('usePtoBtn').addEventListener('click', () => openPto(null));
+    $('addEntryBtn').addEventListener('click', () => openChooser(null));
+    document.querySelectorAll('#addDlg [data-add]').forEach((b) => b.addEventListener('click', () => chooserPick(b.dataset.add)));
+    $('addCancel').addEventListener('click', () => $('addDlg').close());
+    document.querySelectorAll('#expSeg button').forEach((b) => b.addEventListener('click', () => setExpKind(b.dataset.k)));
+    $('expForm').addEventListener('submit', saveExp);
+    $('expForm').addEventListener('input', () => { $('expErr').textContent = ''; updateExpPreview(); });
+    $('expCancel').addEventListener('click', () => { stopListening(); $('expDlg').close(); });
+    $('expDelete').addEventListener('click', deleteExp);
+    $('expPhotoBtn').addEventListener('click', () => {
+      const r = readExp();
+      pickPhotos(r.day || dayKey(Date.now()), (recs) => { expPhotoId = recs[0].id; renderExpPhoto(); });
+    });
+    $('holForm').addEventListener('submit', saveHol);
+    $('holCancel').addEventListener('click', () => $('holDlg').close());
+    $('holDelete').addEventListener('click', deleteHol);
+    $('holAddAll').addEventListener('click', addAllHolidays);
     $('ptoForm').addEventListener('submit', savePto);
     $('ptoForm').addEventListener('input', () => { $('ptoErr').textContent = ''; updatePtoPreview(); });
     $('ptoCancel').addEventListener('click', () => { stopListening(); $('ptoDlg').close(); });
@@ -1432,6 +2215,29 @@
     $('backupBtn').addEventListener('click', backup);
     $('restoreInput').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) restore(f); e.target.value = ''; });
     $('wipeBtn').addEventListener('click', wipe);
+    $('updateBtn').addEventListener('click', checkForUpdate);
+    document.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-gsignin]')) signIn();
+      else if (ev.target.closest('[data-gsync]')) syncNow(true);
+      else if (ev.target.closest('[data-gsignout]')) signOut();
+    });
+    $('syncBtn').addEventListener('click', () => syncNow(true));
+    $('drivePromptNo').addEventListener('click', () => { state.meta.drivePromptDismissed = true; save({ noSync: true }); render(); });
+    window.addEventListener('online', () => syncNow(false));
+    window.addEventListener('offline', () => { if (gMeta()) setSyncStatus('offline'); });
+    setSyncStatus(gMeta() ? (getToken() ? 'ok' : 'needs') : 'off');
+    $('statsPrev').addEventListener('click', () => { statsYear--; renderStats(); });
+    $('statsNext').addEventListener('click', () => { if (statsYear < new Date().getFullYear()) { statsYear++; renderStats(); } });
+    $('weekChart').addEventListener('pointerover', (ev) => showChartTip(ev.target.closest('.wc-bar')));
+    $('weekChart').addEventListener('pointerleave', () => showChartTip(null));
+    $('weekChart').addEventListener('click', (ev) => showChartTip(ev.target.closest('.wc-bar')));
+    $('weekChart').addEventListener('focusin', (ev) => showChartTip(ev.target.closest('.wc-bar')));
+    $('sumDismiss').addEventListener('click', () => { state.meta.summarySeen = addDays(startOfWeek(Date.now()), -7); save(); renderClock(); });
+    $('sumShare').addEventListener('click', () => {
+      const last = addDays(startOfWeek(Date.now()), -7);
+      sharePdf(last, addDays(last, 7), `Week of ${fmtDate(last, { month: 'long', day: 'numeric', year: 'numeric' })}`, { detail: true, sign: false, photos: true });
+    });
+    preloadLogo();
 
     // Keep everything live
     setInterval(() => {
@@ -1439,13 +2245,16 @@
       if (currentView === 'clock') renderClock();
     }, 1000);
     setInterval(() => {
-      if (document.hidden || !openEntry()) return;
+      if (document.hidden) return;
+      const hadUndo = state.undo.length;
+      pruneUndo();
+      if (hadUndo !== state.undo.length) save();
+      if (!openEntry() && !hadUndo) return;
       if (currentView === 'sheet' && !$('editDlg').open) renderSheet();
       if (currentView === 'reports') renderReports();
     }, 30000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { state = load(); render(); } });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { state = load(); render(); syncNow(false); } });
     window.addEventListener('storage', (e) => { if (e.key === KEY) { state = load(); render(); } });
-    window.addEventListener('hashchange', () => location.reload());
 
     // Install prompt (Android / desktop Chrome)
     let deferred = null;
@@ -1466,10 +2275,13 @@
       navigator.serviceWorker.register('sw.js').catch(() => {});
     }
 
-    loadPhotos();
+    loadPhotos().then(() => {
+      if (handleAuthRedirect()) return;
+      syncNow(false);
+    });
     let v = 'clock';
     try { v = sessionStorage.getItem('tc.view') || 'clock'; } catch (e) { /* ignore */ }
-    showView(['clock', 'sheet', 'reports', 'settings'].includes(v) ? v : 'clock');
+    showView(['clock', 'sheet', 'stats', 'reports', 'settings'].includes(v) ? v : 'clock');
   }
 
   // Expose a tiny hook for tests/debugging

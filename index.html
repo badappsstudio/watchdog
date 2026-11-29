@@ -17,8 +17,11 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>Watch Dog</h1>
-    <button id="installBtn" class="btn small ghost" hidden>Install app</button>
+    <h1><img src="img/emblem.png" alt="" class="logo" width="34" height="34">Watch Dog</h1>
+    <div class="top-actions">
+      <button id="installBtn" class="btn small ghost" hidden>Install app</button>
+      <button id="syncBtn" class="sync-btn" hidden aria-label="Google Drive sync"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.1 4.5 4.5 0 0 0 7 18z"/></svg></button>
+    </div>
   </header>
 
   <main>
@@ -29,6 +32,13 @@
         <div class="now-time" id="nowTime"></div>
         <div class="status" id="status"></div>
         <div class="shift-timer" id="shiftTimer"></div>
+        <div class="warn-banner" id="longWarn" hidden>
+          <p id="longWarnText"></p>
+          <div class="row-actions center-row">
+            <button type="button" class="btn small" id="warnOut">Clock out now</button>
+            <button type="button" class="btn small" id="warnFix">Fix the time</button>
+          </div>
+        </div>
         <button id="punchBtn" class="punch">Clock In</button>
         <button id="breakBtn" class="btn wide" hidden>Start Break</button>
         <div class="note-field" id="noteWrap" hidden>
@@ -41,6 +51,25 @@
         <div class="tool-row">
           <button id="clockPhotoBtn" class="icon-btn" aria-label="Add photo to today" title="Add photo to today"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
           <button id="voiceCmdBtn" class="icon-btn" aria-label="Voice command" title="Voice command" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        </div>
+      </div>
+
+      <div class="card drive-prompt" id="drivePrompt" hidden>
+        <h2>Back up to Google Drive</h2>
+        <p class="hint">Keep a copy of your punches, settings and photos in a Watch Dog folder in your Google Drive.</p>
+        <div class="row-actions">
+          <button type="button" class="gbtn" data-gsignin><span>Sign in with Google</span></button>
+          <span class="spacer"></span>
+          <button type="button" class="btn small" id="drivePromptNo">Not now</button>
+        </div>
+      </div>
+
+      <div class="card week-summary" id="weekSummary" hidden>
+        <div id="weekSummaryBody"></div>
+        <div class="row-actions">
+          <button type="button" class="btn small" id="sumShare">Share PDF</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn small" id="sumDismiss">Dismiss</button>
         </div>
       </div>
 
@@ -88,11 +117,30 @@
       <div id="sheetDays"></div>
 
       <div class="row-actions sheet-actions">
-        <button class="btn" id="addEntryBtn">+ Add entry</button>
-        <button class="btn" id="usePtoBtn">Use PTO</button>
+        <button class="btn" id="addEntryBtn">+ Add</button>
         <button class="btn primary" id="sheetPdfBtn">PDF for this week</button>
         <button class="btn" id="sheetShareBtn">Share this week</button>
       </div>
+    </section>
+
+    <!-- STATS -->
+    <section id="view-stats" class="view" aria-label="Stats">
+      <div class="period-nav">
+        <button class="btn icon" id="statsPrev" aria-label="Previous year">‹</button>
+        <div class="period-title"><div id="statsYear"></div></div>
+        <button class="btn icon" id="statsNext" aria-label="Next year">›</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="label">Hours</span><span class="value" id="stHours">0:00</span></div>
+        <div class="stat"><span class="label">Gross pay</span><span class="value" id="stPay">—</span></div>
+        <div class="stat"><span class="label">Days worked</span><span class="value" id="stDays">0</span></div>
+      </div>
+      <div class="card">
+        <h2>Hours per week · last 12 weeks</h2>
+        <div id="weekChart" class="week-chart"></div>
+        <details class="chart-table"><summary>Show as table</summary><div class="table-wrap"><table class="tbl" id="weekChartTable"></table></div></details>
+      </div>
+      <div id="statsCards"></div>
     </section>
 
     <!-- REPORTS -->
@@ -133,6 +181,12 @@
         <div class="stat"><span class="label">PTO used</span><span class="value" id="repPtoUsed">0:00</span></div>
         <div class="stat"><span class="label">PTO balance</span><span class="value" id="repPtoBal">0:00</span></div>
         <div class="stat"><span class="label">Paid hours</span><span class="value" id="repPaid">0:00</span></div>
+      </div>
+
+      <div class="stats" id="repExpRow" hidden>
+        <div class="stat"><span class="label">Miles</span><span class="value" id="repMiles">0</span></div>
+        <div class="stat"><span class="label">Mileage</span><span class="value" id="repMileAmt">—</span></div>
+        <div class="stat"><span class="label">Expenses</span><span class="value" id="repExpAmt">—</span></div>
       </div>
 
       <div class="card" id="benCard" hidden>
@@ -181,6 +235,7 @@
           <label>Overtime after (hrs / week) <input name="otWeekly" type="number" min="0" step="0.25"></label>
           <label>PTO per overtime hour <input name="ptoRate" type="number" min="0" step="0.05"></label>
         </div>
+        <label>Mileage rate (per mile) <input name="mileRate" type="number" min="0" step="0.005"></label>
         <label>Starting PTO balance (hours) <input name="ptoStart" type="number" min="0" step="0.25" placeholder="0"></label>
         <p class="hint">Overtime is paid at your regular rate and also earns PTO. With 40 and 0.5: work 50 h → paid for 50 h + 5 h PTO. Set overtime hours to 0 to turn it off.</p>
 
@@ -223,8 +278,12 @@
             <select name="clock24"><option value="false">12-hour (2:30 PM)</option><option value="true">24-hour (14:30)</option></select>
           </label>
         </div>
+        <label>Warn if clocked in longer than (hours) <input name="warnHours" type="number" min="0" step="0.5"></label>
+        <p class="hint">Shows a “forgot to clock out?” warning. Set to 0 to turn it off.</p>
         <p class="hint" id="savedHint">Changes save automatically.</p>
       </form>
+
+      <div class="card" id="driveCard"></div>
 
       <div class="card">
         <h2>Backup &amp; restore</h2>
@@ -234,6 +293,12 @@
           <button class="btn primary" id="backupBtn">Download backup</button>
           <label class="btn file-btn">Restore backup<input type="file" id="restoreInput" accept=".json,application/json" hidden></label>
         </div>
+      </div>
+
+      <div class="card about">
+        <img src="img/logo.png" alt="Watch Dog logo" class="about-logo">
+        <p class="about-ver" id="aboutVer"></p>
+        <div class="row-actions center-row"><button class="btn small" id="updateBtn">Check for updates</button></div>
       </div>
 
       <div class="card">
@@ -247,6 +312,7 @@
   <nav class="tabbar">
     <button data-view="clock" class="on"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Clock</button>
     <button data-view="sheet"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Timesheet</button>
+    <button data-view="stats"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>Stats</button>
     <button data-view="reports"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>Reports</button>
     <button data-view="settings"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
   </nav>
@@ -293,6 +359,81 @@
         <button type="button" class="btn danger" id="editDelete">Delete</button>
         <span class="spacer"></span>
         <button type="button" class="btn" id="editCancel">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- "Add" chooser -->
+  <dialog id="addDlg" class="chooser">
+    <div class="form">
+      <h2 id="addTitle">Add</h2>
+      <div class="choice-grid">
+        <button type="button" class="choice" data-add="time">Time entry</button>
+        <button type="button" class="choice" data-add="pto">PTO</button>
+        <button type="button" class="choice" data-add="miles">Mileage</button>
+        <button type="button" class="choice" data-add="expense">Expense</button>
+        <button type="button" class="choice" data-add="holiday">Holiday</button>
+        <button type="button" class="choice" data-add="photo">Photo</button>
+      </div>
+      <div class="row-actions"><span class="spacer"></span><button type="button" class="btn" id="addCancel">Cancel</button></div>
+    </div>
+  </dialog>
+
+  <!-- Mileage / expense dialog -->
+  <dialog id="expDlg">
+    <form class="form" id="expForm" novalidate>
+      <h2 id="expTitle">Add mileage or expense</h2>
+      <div class="seg" id="expSeg"><button type="button" data-k="miles" class="on">Mileage</button><button type="button" data-k="expense">Expense</button></div>
+      <div class="grid2">
+        <div class="fld">
+          <label for="x-date">Date</label>
+          <div class="with-mic"><input id="x-date" name="date" type="text" autocomplete="off" placeholder="today, fri, 11/20…"><button type="button" class="mic" data-for="x-date" aria-label="Dictate date"></button></div>
+        </div>
+        <div class="fld" id="expMilesFld">
+          <label for="x-miles">Miles</label>
+          <div class="with-mic"><input id="x-miles" name="miles" type="text" inputmode="decimal" autocomplete="off" placeholder="42"><button type="button" class="mic" data-for="x-miles" aria-label="Dictate miles"></button></div>
+        </div>
+        <div class="fld" id="expAmtFld" hidden>
+          <label for="x-amount">Amount</label>
+          <div class="with-mic"><input id="x-amount" name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="85.20"><button type="button" class="mic" data-for="x-amount" aria-label="Dictate amount"></button></div>
+        </div>
+      </div>
+      <div class="fld">
+        <label for="x-vendor" id="expVendorLbl">Trip (from / to)</label>
+        <div class="with-mic"><input id="x-vendor" name="vendor" type="text" maxlength="200" autocomplete="off"><button type="button" class="mic" data-for="x-vendor" aria-label="Dictate details"></button></div>
+      </div>
+      <div class="fld">
+        <label for="x-note">Note</label>
+        <div class="with-mic"><textarea id="x-note" name="note" rows="2" maxlength="500"></textarea><button type="button" class="mic" data-for="x-note" data-mode="append" aria-label="Dictate note"></button></div>
+      </div>
+      <div class="receipt-row"><div id="expPhoto"></div><button type="button" class="btn small" id="expPhotoBtn">Attach receipt photo</button></div>
+      <p class="preview" id="expPreview"></p>
+      <p class="error" id="expErr"></p>
+      <div class="row-actions">
+        <button type="button" class="btn danger" id="expDelete">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="expCancel">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Holiday dialog -->
+  <dialog id="holDlg">
+    <form class="form" id="holForm" novalidate>
+      <h2 id="holTitle">Mark a holiday</h2>
+      <p class="hint">Holidays are unpaid. They show on your timesheet and PDFs.</p>
+      <div class="grid2">
+        <div class="fld"><label for="h-date">Date</label><input id="h-date" name="date" type="text" autocomplete="off" placeholder="12/25, thursday…"></div>
+        <div class="fld"><label for="h-name">Name</label><input id="h-name" name="name" type="text" maxlength="80" autocomplete="off" placeholder="Thanksgiving"></div>
+      </div>
+      <p class="error" id="holErr"></p>
+      <div class="row-actions">
+        <button type="button" class="btn danger" id="holDelete">Remove</button>
+        <button type="button" class="btn small" id="holAddAll">Add all US holidays</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="holCancel">Cancel</button>
         <button type="submit" class="btn primary">Save</button>
       </div>
     </form>
@@ -358,6 +499,7 @@
 
   <script src="vendor/jspdf.umd.min.js" defer></script>
   <script src="vendor/jspdf.plugin.autotable.min.js" defer></script>
+  <script src="js/config.js" defer></script>
   <script src="js/parse.js" defer></script>
   <script src="js/app.js" defer></script>
 </body>

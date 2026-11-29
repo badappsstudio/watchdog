@@ -1,9 +1,10 @@
 /* Offline service worker: caches the whole app on install and serves it cache-first. */
-const VERSION = 'timeclock-v6';
+const VERSION = 'watchdog-2.0.0';
 const ASSETS = [
   './',
   './index.html',
   './css/app.css',
+  './js/config.js',
   './js/parse.js',
   './js/app.js',
   './vendor/jspdf.umd.min.js',
@@ -13,6 +14,9 @@ const ASSETS = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
+  './img/emblem.png',
+  './img/logo.png',
+  './img/logo-pdf.jpg',
 ];
 
 self.addEventListener('install', (event) => {

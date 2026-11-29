@@ -1,4 +1,4 @@
-# Time Clock
+# Watch Dog
 
 A private, single-person time clock that runs entirely on your phone or computer. No account, no server, no internet needed after the first load.
 
@@ -20,6 +20,31 @@ A private, single-person time clock that runs entirely on your phone or computer
 - **Photos on any day**: tap 📷 on a day in the Timesheet, or **Add photo to today** on the Clock screen. Use the camera or pick from your library. Tap a photo to add a caption (typed or dictated) or delete it. Photos are shrunk to about 1600 px and kept on the device. They're included in PDFs (turn off with "Include photos") and in backups.
 - **Share a PDF**: **📤 Share this week** on the Timesheet, or **📤 Share PDF** in Reports for any period. That can be a week, 2 weeks, a month, a quarter, a year, or a custom range covering whatever weeks you pick. The app builds the PDF (hours, notes, overtime, benefits coverage and photos) and opens your phone's share sheet, so you can send it by text, email, AirDrop and so on. In a browser that can't share files, it downloads the PDF instead.
 - **Backup / restore** to a JSON file, photos included. Your data lives only on this device, so download a backup now and then.
+
+## New in 2.0
+
+- **Google Drive sync**: sign in with Google and your punches, settings, PTO, mileage, holidays and photos are saved to a **Watch Dog** folder in your Drive. The app still works offline and syncs when you're back online. It uses the `drive.file` permission, so it can only see files it created. Sign in on a second phone and everything comes across.
+- **Undo**: for 30 minutes after a clock in, clock out, break, edit or delete, the entry shows an **Undo** button. Deleted entries show crossed out with **Undo delete**.
+- **Forgot to clock out?** warning after 12 hours on the clock (change or turn off in Settings).
+- **Mileage & expenses**: tap **+** on a day → Mileage or Expense. Attach a receipt photo. The mileage rate is in Settings (default $0.70/mi). Totals show on the Timesheet, in Reports, in PDFs and in CSVs.
+- **Holidays** (unpaid): tap **+** on a day → Holiday, or add all US holidays for the year at once.
+- **Weekly summary**: at the start of each week, the Clock screen shows last week's hours, overtime/PTO, benefits and pay, with a button to share the PDF.
+- **Stats** tab: year-to-date totals and a chart of hours per week.
+- **Logo** in the header, on PDFs and as the app icon. **About** section in Settings with the version and a "Check for updates" button.
+
+## One-time Google setup (for Drive sync)
+
+Google requires every app that signs in with Google to have its own "client ID". It's free and takes about 10 minutes:
+
+1. Go to **console.cloud.google.com** and sign in with the Google account you'll use. Create a project named "Watch Dog".
+2. **APIs & Services → Library**: search for **Google Drive API** and click **Enable**.
+3. **APIs & Services → OAuth consent screen** (or "Google Auth Platform → Branding"): choose **External**, set app name "Watch Dog", and add your email as support and developer contact. Under **Audience**, add your own Gmail address as a **Test user**. Under **Data access**, add the scope `.../auth/drive.file`.
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID**: type **Web application**.
+   - Authorized JavaScript origins: `https://badappsstudio.github.io`
+   - Authorized redirect URIs: `https://badappsstudio.github.io/watchdog/`
+5. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) into `js/config.js` as `googleClientId`. The client ID is not a secret.
+
+While the app is in "Testing" mode, only the test users you add can sign in. That's fine for personal use. Each Google sign-in lasts about an hour. After that the app keeps working and saving on the phone, and the cloud icon in the header turns amber; tap it to sign in again and sync.
 
 ## Install it on your phone
 
