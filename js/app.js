@@ -3,7 +3,7 @@
  */
 (() => {
   'use strict';
-  const APP_VERSION = '2.0.3';
+  const APP_VERSION = '2.0.4';
   const APP_UPDATED = 'Nov 29, 2026';
 
   // ---------- Storage ----------
@@ -241,7 +241,7 @@
   const pctStr = (x) => `${Math.round(x * 100)}%`;
   function benefitRuleText() {
     const h = S().benefitsHours;
-    return `Benefits are figured per week: hours worked ÷ ${h} h, up to 100% (${h} h = fully covered, ${h / 2} h = half). A week that spans two periods counts in the period it starts in.`;
+    return `Coverage per week = hours worked ÷ ${h} h, up to 100%.`;
   }
 
   // ---------- UI helpers ----------
@@ -313,7 +313,7 @@
   }
   function doUndo(undoId) {
     const u = state.undo.find((x) => x.id === undoId);
-    if (!u || u.ts < Date.now() - UNDO_MS) { toast('That change is more than 30 minutes old and can’t be undone.'); render(); return; }
+    if (!u || u.ts < Date.now() - UNDO_MS) { toast('Too late to undo'); render(); return; }
     const idx = state.entries.findIndex((e) => e.id === u.entryId);
     if (!u.before) {
       if (idx >= 0) state.entries.splice(idx, 1);
@@ -547,7 +547,7 @@
     const open = openEntry();
     const noteM = /^\s*(?:add\s+(?:a\s+)?)?notes?\b\s*(?:that|:|-)?\s*(.*)$/i.exec(raw);
     if (noteM) {
-      if (!open) { toast('Clock in first, or add the note on the Timesheet tab.'); return; }
+      if (!open) { toast('Clock in first'); return; }
       const add = noteM[1].trim();
       if (!add) return;
       open.note = (open.note ? open.note.replace(/\s+$/, '') + ' ' : '') + add.charAt(0).toUpperCase() + add.slice(1);
@@ -1007,7 +1007,7 @@
     tombstone(editing);
     save();
     closeEdit();
-    toast('Entry deleted — you can undo it for 30 minutes');
+    toast('Entry deleted');
     render();
   }
 
@@ -1314,7 +1314,6 @@
     const body = ben.rows.map((r) => `<tr><td>Week of ${esc(fmtDate(r.w, { month: 'short', day: 'numeric' }))}</td><td>${r.future ? '' : fmtH(r.hrs)}</td><td>${r.future ? 'upcoming' : pctStr(r.pct)}</td>${ben.hasCost ? `<td>${r.future ? '' : fmtMoney(r.employer)}</td><td>${r.future ? '' : fmtMoney(r.you)}</td>` : ''}</tr>`).join('');
     const foot = `<tfoot><tr><td>${ben.full} of ${ben.counted} weeks full</td><td></td><td>${ben.counted ? pctStr(ben.avg) + ' avg' : ''}</td>${ben.hasCost ? `<td>${fmtMoney(ben.employer)}</td><td>${fmtMoney(ben.you)}</td>` : ''}</tr></tfoot>`;
     $('benTable').innerHTML = head + '<tbody>' + body + '</tbody>' + foot;
-    $('benRule').textContent = benefitRuleText();
   }
 
   // ---------- Photos (stored in IndexedDB on this device) ----------
@@ -1560,7 +1559,7 @@
   /** Sync with Drive. interactive=true means the user tapped, so we may send them to sign in. */
   async function syncNow(interactive) {
     if (!clientId() || !gMeta()) { setSyncStatus('off'); return; }
-    if (!navigator.onLine) { setSyncStatus('offline'); if (interactive) toast('You’re offline. Your hours are saved on this phone and will sync later.'); return; }
+    if (!navigator.onLine) { setSyncStatus('offline'); if (interactive) toast('Offline — will sync later'); return; }
     if (!getToken()) { if (interactive) signIn(); else setSyncStatus('needs'); return; }
     if (G.busy) { G.again = true; return; }
     G.busy = true;
@@ -1636,8 +1635,8 @@
       if (interactive) toast('Synced with Google Drive');
       render();
     } catch (e) {
-      if (e.auth) { setSyncStatus('needs'); if (interactive) toast('Your Google sign-in expired — tap the sync icon to sign in again.'); }
-      else { setSyncStatus('error', e.message); if (interactive) toast('Couldn’t sync with Google Drive right now. Your data is safe on this phone.'); }
+      if (e.auth) { setSyncStatus('needs'); if (interactive) toast('Sign-in expired — tap the cloud icon'); }
+      else { setSyncStatus('error', e.message); if (interactive) toast('Couldn’t sync right now'); }
     } finally {
       G.busy = false;
       if (G.again) { G.again = false; scheduleSync(); }
@@ -1646,10 +1645,10 @@
   function renderDriveCard() {
     const el = $('driveCard');
     if (!el) return;
-    if (!clientId()) { el.innerHTML = '<h2>Google Drive</h2><p class="hint">Google Drive sync isn’t set up for this copy of the app yet. See the README for the one-time setup.</p>'; return; }
+    if (!clientId()) { el.innerHTML = '<h2>Google Drive</h2><p class="hint">Not set up yet (see README).</p>'; return; }
     const m = gMeta();
     if (!m) {
-      el.innerHTML = `<h2>Google Drive</h2><p class="hint">Sign in to save your punches, settings and photos to a <b>Watch Dog</b> folder in your Google Drive. The app keeps working offline and syncs when you’re back online. Watch Dog can only see files it creates.</p>
+      el.innerHTML = `<h2>Google Drive</h2><p class="hint">Saves to a <b>Watch Dog</b> folder in your Drive.</p>
         <button type="button" class="gbtn" data-gsignin>${GOOGLE_G}<span>Sign in with Google</span></button>`;
       return;
     }
@@ -1952,7 +1951,7 @@
       }
     }
     saveFile(blob, name, type);
-    toast('Sharing isn’t available in this browser, so the PDF was downloaded instead.');
+    toast('PDF downloaded');
   }
 
   function exportCsv(from, to) {
@@ -2038,7 +2037,7 @@
     save();
     $('savedHint').textContent = 'Saved ✓';
     clearTimeout(onSettingsInput.t);
-    onSettingsInput.t = setTimeout(() => { $('savedHint').textContent = 'Changes save automatically.'; }, 1500);
+    onSettingsInput.t = setTimeout(() => { $('savedHint').textContent = ''; }, 1500);
   }
 
   async function backup() {
@@ -2080,7 +2079,7 @@
     r.readAsText(file);
   }
   async function checkForUpdate() {
-    if (!navigator.onLine) { toast('You’re offline. Connect to the internet to check for updates.'); return; }
+    if (!navigator.onLine) { toast('You’re offline'); return; }
     try {
       const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
       if (!reg) { toast('Updates are checked automatically when the app is opened.'); return; }

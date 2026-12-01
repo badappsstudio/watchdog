@@ -56,7 +56,6 @@
 
       <div class="card drive-prompt" id="drivePrompt" hidden>
         <h2>Back up to Google Drive</h2>
-        <p class="hint">Keep a copy of your punches, settings and photos in a Watch Dog folder in your Google Drive.</p>
         <div class="row-actions">
           <button type="button" class="gbtn" data-gsignin><span>Sign in with Google</span></button>
           <span class="spacer"></span>
@@ -207,7 +206,6 @@
           <div class="stat"><span class="label">You pay</span><span class="value" id="benYou">—</span></div>
         </div>
         <div class="table-wrap"><table class="tbl" id="benTable"></table></div>
-        <p class="hint" id="benRule"></p>
       </div>
 
       <div class="card">
@@ -247,7 +245,6 @@
         </div>
         <label>Mileage rate (per mile) <input name="mileRate" type="number" min="0" step="0.005"></label>
         <label>Starting PTO balance (hours) <input name="ptoStart" type="number" min="0" step="0.25" placeholder="0"></label>
-        <p class="hint">Overtime is paid at your regular rate and also earns PTO. With 40 and 0.5: work 50 h → paid for 50 h + 5 h PTO. Set overtime hours to 0 to turn it off.</p>
 
         <h2>Benefits deal</h2>
         <div class="grid2">
@@ -262,7 +259,6 @@
             <select name="benefitsPer"><option value="month">Month</option><option value="week">Week</option></select>
           </label>
         </div>
-        <p class="hint">Coverage is figured week by week: hours worked ÷ full-coverage hours, up to 100%. With 40: 40 h = fully covered, 20 h = half, 30 h = 75%. Add the cost to see the dollar split.</p>
 
         <h2>Display &amp; rules</h2>
         <div class="grid2">
@@ -289,15 +285,13 @@
           </label>
         </div>
         <label>Warn if clocked in longer than (hours) <input name="warnHours" type="number" min="0" step="0.5"></label>
-        <p class="hint">Shows a “forgot to clock out?” warning. Set to 0 to turn it off.</p>
-        <p class="hint" id="savedHint">Changes save automatically.</p>
+        <p class="hint" id="savedHint"></p>
       </form>
 
       <div class="card" id="driveCard"></div>
 
       <div class="card">
         <h2>Backup &amp; restore</h2>
-        <p class="hint">Everything is stored only on this device. Download a backup now and then so you never lose your hours.</p>
         <p class="hint" id="lastBackup"></p>
         <div class="row-actions">
           <button class="btn primary" id="backupBtn">Download backup</button>
@@ -433,7 +427,6 @@
   <dialog id="holDlg">
     <form class="form" id="holForm" novalidate>
       <h2 id="holTitle">Mark a holiday</h2>
-      <p class="hint">Holidays are unpaid. They show on your timesheet and PDFs.</p>
       <div class="grid2">
         <div class="fld"><label for="h-date">Date</label><input id="h-date" name="date" type="text" autocomplete="off" placeholder="12/25, thursday…"></div>
         <div class="fld"><label for="h-name">Name</label><input id="h-name" name="name" type="text" maxlength="80" autocomplete="off" placeholder="Thanksgiving"></div>
