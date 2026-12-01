@@ -3,7 +3,7 @@
  */
 (() => {
   'use strict';
-  const APP_VERSION = '2.0.4';
+  const APP_VERSION = '2.0.5';
   const APP_UPDATED = 'Nov 29, 2026';
 
   // ---------- Storage ----------
@@ -723,11 +723,11 @@
       $('sheetBenBar').style.width = (b.pct * 100) + '%';
       $('sheetBenBar').classList.toggle('full', b.pct >= 1);
       // left = what you cover, right = what your employer covers
-      $('sheetBenYou').textContent = ben.hasCost ? fmtMoney(b.you) : pctStr(1 - b.pct);
-      $('sheetBenEmp').textContent = ben.hasCost ? fmtMoney(b.employer) : pctStr(b.pct);
-      $('sheetBenLabel').textContent = b.future ? 'Benefits · week hasn’t started yet'
-        : b.pct >= 1 ? 'Benefits fully covered this week ✓'
-        : `Benefits ${pctStr(b.pct)} covered · ${fmtH(b.left)} more for full coverage`;
+      // left = what you cover, right = what your employer covers (needs the benefits cost from Settings)
+      $('sheetBenYou').textContent = ben.hasCost ? fmtMoney(b.you) : S().currency + '—';
+      $('sheetBenEmp').textContent = ben.hasCost ? fmtMoney(b.employer) : S().currency + '—';
+      $('sheetBenRow').classList.toggle('no-cost', !ben.hasCost);
+      $('sheetBenRow').title = ben.hasCost ? '' : 'Add your benefits cost in Settings';
     }
     $('sheetPtoLine').textContent = [sum.ptoUsed ? `PTO used ${fmtH(sum.ptoUsed)}` : '', sum.miles ? `${fmtMiles(sum.miles)} mi (${fmtMoney(sum.mileAmt)})` : '', sum.expAmt ? `Expenses ${fmtMoney(sum.expAmt)}` : ''].filter(Boolean).join('  ·  ');
 
@@ -2223,6 +2223,12 @@
     $('restoreInput').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) restore(f); e.target.value = ''; });
     $('wipeBtn').addEventListener('click', wipe);
     $('updateBtn').addEventListener('click', checkForUpdate);
+    $('sheetBenRow').addEventListener('click', () => {
+      if (!$('sheetBenRow').classList.contains('no-cost')) return;
+      showView('settings');
+      const f = $('settingsForm').elements.benefitsCost;
+      f.scrollIntoView({ block: 'center' }); f.focus();
+    });
     document.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-gsignin]')) signIn();
       else if (ev.target.closest('[data-gsync]')) syncNow(true);
