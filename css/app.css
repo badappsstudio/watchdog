@@ -320,3 +320,12 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .gbtn:hover { background: #f8f9fa; }
 .kvline { margin: 0 0 4px; }
 a.btn { text-decoration: none; color: var(--text); }
+/* Timesheet: 2-up stats and split benefits bar */
+.stats.two { grid-template-columns: 1fr 1fr; }
+.ben-split { margin: 4px 0 12px; }
+.ben-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; }
+.ben-side { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.ben-side.right { text-align: right; }
+.ben-who { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ben-amt { font-weight: 700; font-variant-numeric: tabular-nums; font-size: 16px; }
+.progress-label.center { text-align: center; }

@@ -3,7 +3,7 @@
  */
 (() => {
   'use strict';
-  const APP_VERSION = '2.0.2';
+  const APP_VERSION = '2.0.3';
   const APP_UPDATED = 'Nov 29, 2026';
 
   // ---------- Storage ----------
@@ -714,14 +714,22 @@
     $('sheetTotal').textContent = fmtH(sum.total);
     $('sheetOT').textContent = fmtH(sum.ot);
     $('sheetPTO').textContent = fmtH(sum.pto);
+    $('sheetGross').textContent = sum.pay != null ? fmtMoney(sum.pay) : '—';
+    $('sheetDays2').textContent = String(sum.days);
     const ben = benefitWeeks(from, to, now);
+    $('sheetBenWrap').hidden = !ben;
     if (ben) {
       const b = ben.rows[0];
-      $('sheetBen').textContent = `Benefits ${pctStr(b.pct)} covered` + (b.pct < 1 ? ` (${fmtH(b.hrs)} of ${S().benefitsHours} h)` : ' ✓') +
-        (ben.hasCost ? ` · employer ${fmtMoney(b.employer)}, you ${fmtMoney(b.you)}` : '');
-    } else $('sheetBen').textContent = '';
+      $('sheetBenBar').style.width = (b.pct * 100) + '%';
+      $('sheetBenBar').classList.toggle('full', b.pct >= 1);
+      // left = what you cover, right = what your employer covers
+      $('sheetBenYou').textContent = ben.hasCost ? fmtMoney(b.you) : pctStr(1 - b.pct);
+      $('sheetBenEmp').textContent = ben.hasCost ? fmtMoney(b.employer) : pctStr(b.pct);
+      $('sheetBenLabel').textContent = b.future ? 'Benefits · week hasn’t started yet'
+        : b.pct >= 1 ? 'Benefits fully covered this week ✓'
+        : `Benefits ${pctStr(b.pct)} covered · ${fmtH(b.left)} more for full coverage`;
+    }
     $('sheetPtoLine').textContent = [sum.ptoUsed ? `PTO used ${fmtH(sum.ptoUsed)}` : '', sum.miles ? `${fmtMiles(sum.miles)} mi (${fmtMoney(sum.mileAmt)})` : '', sum.expAmt ? `Expenses ${fmtMoney(sum.expAmt)}` : ''].filter(Boolean).join('  ·  ');
-    $('sheetPay').textContent = sum.pay != null ? `Gross pay ${fmtMoney(sum.pay)}  ·  ${sum.days} day${sum.days === 1 ? '' : 's'} worked` : `${sum.days} day${sum.days === 1 ? '' : 's'} worked`;
 
     const todayKey = dayKey(now);
     let html = '';

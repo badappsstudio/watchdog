@@ -110,9 +110,19 @@
         <div class="stat"><span class="label">Overtime</span><span class="value" id="sheetOT">0:00</span></div>
         <div class="stat"><span class="label">PTO earned</span><span class="value" id="sheetPTO">0:00</span></div>
       </div>
-      <div class="stat-line" id="sheetPay"></div>
+      <div class="stats two">
+        <div class="stat"><span class="label">Gross</span><span class="value" id="sheetGross">—</span></div>
+        <div class="stat"><span class="label">Days</span><span class="value" id="sheetDays2">0</span></div>
+      </div>
+      <div class="ben-split" id="sheetBenWrap" hidden>
+        <div class="ben-row">
+          <div class="ben-side"><span class="ben-who">You</span><span class="ben-amt" id="sheetBenYou">—</span></div>
+          <div class="progress"><div class="bar ben" id="sheetBenBar"></div></div>
+          <div class="ben-side right"><span class="ben-who">Employer</span><span class="ben-amt" id="sheetBenEmp">—</span></div>
+        </div>
+        <div class="progress-label center" id="sheetBenLabel"></div>
+      </div>
       <div class="stat-line" id="sheetPtoLine"></div>
-      <div class="stat-line" id="sheetBen"></div>
 
       <div id="sheetDays"></div>
 
