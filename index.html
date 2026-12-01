@@ -120,6 +120,11 @@
           <div class="ben-side right"><span class="ben-who">Employer</span><span class="ben-amt" id="sheetBenEmp">—</span></div>
         </div>
       </div>
+      <div class="ben-row ret-row" id="sheetRetRow" hidden>
+        <div class="ben-side"><span class="ben-who">You</span><span class="ben-amt" id="sheetRetYou">—</span></div>
+        <div class="ret-mid"><span class="ben-who">Retirement</span><span class="ret-total" id="sheetRetTotal">—</span></div>
+        <div class="ben-side right"><span class="ben-who">Match</span><span class="ben-amt" id="sheetRetMatch">—</span></div>
+      </div>
       <div class="stat-line" id="sheetPtoLine"></div>
 
       <div id="sheetDays"></div>
@@ -191,6 +196,11 @@
         <div class="stat"><span class="label">Paid hours</span><span class="value" id="repPaid">0:00</span></div>
       </div>
 
+      <div class="stats" id="repRetRow" hidden>
+        <div class="stat"><span class="label">Retirement</span><span class="value" id="repRetYou">—</span></div>
+        <div class="stat"><span class="label">Match</span><span class="value" id="repRetMatch">—</span></div>
+        <div class="stat"><span class="label">Total in</span><span class="value" id="repRetTotal">—</span></div>
+      </div>
       <div class="stats" id="repExpRow" hidden>
         <div class="stat"><span class="label">Miles</span><span class="value" id="repMiles">0</span></div>
         <div class="stat"><span class="label">Mileage</span><span class="value" id="repMileAmt">—</span></div>
@@ -244,6 +254,18 @@
         </div>
         <label>Mileage rate (per mile) <input name="mileRate" type="number" min="0" step="0.005"></label>
         <label>Starting PTO balance (hours) <input name="ptoStart" type="number" min="0" step="0.25" placeholder="0"></label>
+
+        <h2>Retirement</h2>
+        <div class="grid2">
+          <label>Track retirement
+            <select name="retireOn"><option value="true">Yes</option><option value="false">No</option></select>
+          </label>
+          <label>Your contribution (%) <input name="retirePct" type="number" min="0" max="100" step="0.5"></label>
+        </div>
+        <div class="grid2">
+          <label>Employer match (%) <input name="matchPct" type="number" min="0" max="200" step="5"></label>
+          <label>Match up to (% of pay) <input name="matchCap" type="number" min="0" max="100" step="0.5"></label>
+        </div>
 
         <h2>Benefits deal</h2>
         <div class="grid2">

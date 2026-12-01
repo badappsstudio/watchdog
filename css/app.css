@@ -331,3 +331,7 @@ a.btn { text-decoration: none; color: var(--text); }
 .progress-label.center { text-align: center; }
 .ben-row.no-cost { cursor: pointer; }
 .ben-row.no-cost .ben-amt { color: var(--muted); }
+.ret-row { margin: 4px 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.ret-mid { display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
+.ret-total { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 14px; }
+.ret-row.no-cost .ben-amt, .ret-row.no-cost .ret-total { color: var(--muted); }

@@ -1,5 +1,5 @@
 /* Offline service worker: caches the whole app on install and serves it cache-first. */
-const VERSION = 'watchdog-2.0.5';
+const VERSION = 'watchdog-2.1.0';
 const ASSETS = [
   './',
   './index.html',

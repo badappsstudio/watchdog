@@ -3,7 +3,7 @@
  */
 (() => {
   'use strict';
-  const APP_VERSION = '2.0.5';
+  const APP_VERSION = '2.1.0';
   const APP_UPDATED = 'Nov 29, 2026';
 
   // ---------- Storage ----------
@@ -14,6 +14,7 @@
     weekStart: 0, rounding: 0, hoursFmt: 'hm', clock24: false,
     benefitsOn: true, benefitsHours: 40, benefitsCost: 0, benefitsPer: 'month',
     warnHours: 12, mileRate: 0.70,
+    retireOn: true, retirePct: 6, matchPct: 100, matchCap: 6,
   };
   let state = load();
 
@@ -182,7 +183,14 @@
     const mileAmt = miles * (Number(S().mileRate) || 0);
     const expAmt = expList.reduce((acc, x) => acc + (x.kind === 'expense' ? x.amount : 0), 0);
     const holList = state.holidays.filter(inRange).sort(byDay);
-    return { from, to, rows, total, ot, reg, brk, pay, pto, ptoUsed, ptoList, paid, days: days.size, expList, miles, mileAmt, expAmt, reimb: mileAmt + expAmt, holList };
+    // Retirement: your % of gross pay (incl. PTO pay); employer matches matchPct% of it, up to matchCap% of pay.
+    let retYou = null, retMatch = null;
+    if (pay != null && S().retireOn !== false) {
+      const mine = (Number(S().retirePct) || 0) / 100;
+      retYou = pay * mine;
+      retMatch = pay * Math.min(mine, (Number(S().matchCap) || 0) / 100) * ((Number(S().matchPct) || 0) / 100);
+    }
+    return { from, to, rows, total, ot, reg, brk, pay, pto, ptoUsed, ptoList, paid, days: days.size, retYou, retMatch, expList, miles, mileAmt, expAmt, reimb: mileAmt + expAmt, holList };
   }
 
   /** PTO balance just before `cutoff`: starting balance + earned − used. */
@@ -599,6 +607,7 @@
       sum.ptoUsed ? ['PTO used', fmtH(sum.ptoUsed)] : null,
       sum.miles ? ['Mileage', `${fmtMiles(sum.miles)} mi · ${fmtMoney(sum.mileAmt)}`] : null,
       sum.expAmt ? ['Expenses', fmtMoney(sum.expAmt)] : null,
+      sum.retYou != null ? ['Retirement', `${fmtMoney(sum.retYou)} + ${fmtMoney(sum.retMatch)} match`] : null,
     ].filter(Boolean);
     const html = `<h2>Last week · ${esc(fmtDate(last, { month: 'short', day: 'numeric' }))} – ${esc(fmtDate(addDays(last, 6), { month: 'short', day: 'numeric' }))}</h2>
       <dl class="kv">${items.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
@@ -656,6 +665,11 @@
       ['Weeks fully covered', `${ben.full} of ${ben.counted}`],
       ben.hasCost ? ['Employer paid', fmtMoney(ben.employer)] : null,
       ben.hasCost ? ['You paid', fmtMoney(ben.you)] : null,
+    ]);
+    if (sum.retYou != null) html += card('Retirement', [
+      ['You put in', fmtMoney(sum.retYou)],
+      ['Employer match', fmtMoney(sum.retMatch)],
+      ['Total', fmtMoney(sum.retYou + sum.retMatch)],
     ]);
     html += card('Mileage & expenses', [
       ['Miles', fmtMiles(sum.miles)],
@@ -728,6 +742,15 @@
       $('sheetBenEmp').textContent = ben.hasCost ? fmtMoney(b.employer) : S().currency + '—';
       $('sheetBenRow').classList.toggle('no-cost', !ben.hasCost);
       $('sheetBenRow').title = ben.hasCost ? '' : 'Add your benefits cost in Settings';
+    }
+    const retOn = S().retireOn !== false;
+    $('sheetRetRow').hidden = !retOn;
+    if (retOn) {
+      const has = sum.retYou != null;
+      $('sheetRetYou').textContent = has ? fmtMoney(sum.retYou) : S().currency + '—';
+      $('sheetRetMatch').textContent = has ? fmtMoney(sum.retMatch) : S().currency + '—';
+      $('sheetRetTotal').textContent = has ? fmtMoney(sum.retYou + sum.retMatch) : 'Add hourly rate';
+      $('sheetRetRow').classList.toggle('no-cost', !has);
     }
     $('sheetPtoLine').textContent = [sum.ptoUsed ? `PTO used ${fmtH(sum.ptoUsed)}` : '', sum.miles ? `${fmtMiles(sum.miles)} mi (${fmtMoney(sum.mileAmt)})` : '', sum.expAmt ? `Expenses ${fmtMoney(sum.expAmt)}` : ''].filter(Boolean).join('  ·  ');
 
@@ -1289,6 +1312,12 @@
     $('repPtoBal').textContent = fmtHs(ptoBalance(Math.min(to, addDays(startOfDay(now), 1)), now).balance);
     $('repPaid').textContent = fmtH(sum.paid);
     $('repExpRow').hidden = !(sum.miles || sum.expAmt);
+    $('repRetRow').hidden = sum.retYou == null;
+    if (sum.retYou != null) {
+      $('repRetYou').textContent = fmtMoney(sum.retYou);
+      $('repRetMatch').textContent = fmtMoney(sum.retMatch);
+      $('repRetTotal').textContent = fmtMoney(sum.retYou + sum.retMatch);
+    }
     $('repMiles').textContent = fmtMiles(sum.miles);
     $('repMileAmt').textContent = fmtMoney(sum.mileAmt);
     $('repExpAmt').textContent = fmtMoney(sum.expAmt);
@@ -1718,6 +1747,7 @@
       ['Unpaid breaks', `${fmtHM(sum.brk)}  (${fmtDec(sum.brk)} h)`, showPay ? 'Gross pay' : 'Overtime rule', showPay ? fmtMoney(sum.pay) : otRuleText()],
     ];
     const bal = ptoBalance(Math.min(to, addDays(startOfDay(now), 1)), now);
+    if (sum.retYou != null) summaryBody.push(['Retirement (you)', `${fmtMoney(sum.retYou)}  (${s.retirePct}% of pay)`, 'Employer match', `${fmtMoney(sum.retMatch)}  (${s.matchPct}% up to ${s.matchCap}%)`]);
     if (sum.expList.length) summaryBody.push(['Mileage', `${fmtMiles(sum.miles)} mi  (${fmtMoney(sum.mileAmt)} at ${fmtMoney(Number(s.mileRate) || 0)}/mi)`, 'Expenses', `${fmtMoney(sum.expAmt)}  · total ${fmtMoney(sum.reimb)}`]);
     summaryBody.push(['PTO used', `${fmtHM(sum.ptoUsed)}  (${fmtDec(sum.ptoUsed)} h)`, `PTO balance${to > now ? ' (today)' : ''}`, `${fmtHs(bal.balance)}  (${(bal.balance / HOUR).toFixed(2)} h)`]);
     const ben = benefitWeeks(from, to, now);
@@ -2223,6 +2253,12 @@
     $('restoreInput').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) restore(f); e.target.value = ''; });
     $('wipeBtn').addEventListener('click', wipe);
     $('updateBtn').addEventListener('click', checkForUpdate);
+    $('sheetRetRow').addEventListener('click', () => {
+      if (!$('sheetRetRow').classList.contains('no-cost')) return;
+      showView('settings');
+      const f = $('settingsForm').elements.rate;
+      f.scrollIntoView({ block: 'center' }); f.focus();
+    });
     $('sheetBenRow').addEventListener('click', () => {
       if (!$('sheetBenRow').classList.contains('no-cost')) return;
       showView('settings');
